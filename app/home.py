@@ -28,6 +28,7 @@ def _card(p, s):
     return (f"<div class='hm-c'><h2>{NAMES[p]}</h2><p>Убой с <b>{fdate(s['first_date'])}</b> · дней по актам: {s['acts']}</p>"
             f"<p>Не закрыто: <b>{d['open']}</b><br>Закрыто наполовину: <b>{d['half']}</b><br>"
             f"Закрыто полностью: <b>{d['full']}</b></p>"
+            f"<p>Парное (свежее) мясо:<br><span class='hm-big'>{fnum(s['fresh_t'])} т</span></p>"
             f"<p>Заморожено туш и полутуш:<br><span class='hm-big'>{fnum(s['frozen_t'])} т</span></p>"
             f"<p>Выморозка по всем актам:<br><span class='hm-big'>{fnum(s['freeze_pct'])} %</span></p></div>")
 

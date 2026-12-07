@@ -54,9 +54,18 @@ def collect(day_list=None):
 def point_stats(items, day_list, point):
     states = [d["state"] for d in day_list if d["point"] == point]
     days = {"open": states.count("open"), "half": states.count("half"), "full": states.count("closed")}
-    frozen_kg = sum(free_val(i["rows"], "w_f") + proc_val(i["rows"], "w_f") for i in items)
+    fresh_kg = sum(
+        free_val(i["rows"], "w_d") + proc_val(i["rows"], "w_d")
+        for i in items if i["slaughtered"]
+    )
+    frozen_kg = sum(
+        free_val(i["rows"], "w_f") + proc_val(i["rows"], "w_f")
+        for i in items if i["frozen"]
+    )
     wd = wf = 0.0
     for i in items:
+        if not i["frozen"]:
+            continue
         rows = i["rows"]
         d, f = free_val(rows, "w_d"), free_val(rows, "w_f")
         if d and f:
@@ -68,7 +77,9 @@ def point_stats(items, day_list, point):
             if d and f is not None:
                 wd += d; wf += f
     return {"first_date": min((i["date"] for i in items), default=None), "days": days,
-            "frozen_t": round(frozen_kg / 1000, 2), "freeze_pct": round((wd - wf) / wd * 100, 2) if wd else None,
+            "fresh_t": round(fresh_kg / 1000, 2),
+            "frozen_t": round(frozen_kg / 1000, 2),
+            "freeze_pct": round((wd - wf) / wd * 100, 2) if wd else None,
             "acts": len({i["date"] for i in items})}
 
 
@@ -82,7 +93,7 @@ def apk_records():
     """Только владельцы с отметкой «забиты» или «заморожены» (убой прошёл в Меркурии). -> (records, skipped)"""
     recs, skipped = [], []
     for i in collect():
-        if not (i["slaughtered"] or i["frozen"]):
+        if not i["slaughtered"]:
             skipped.append(f"{i['label']} · {i['owner']}")
             continue
         if is_total(i["scope"]):
