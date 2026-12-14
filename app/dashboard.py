@@ -9,6 +9,12 @@ PROC = ("Оленина, ФИННОЗ", "Оленина, ПРОВАРКА")
 SUB = ("Оленина, 1 категория (взр)", "Оленина, 1 категория (телята)")
 NOT_PRODUCT = {"Северный олень (всего)", *SUB}
 POINTS = ("tazovsky", "antipauta", "gyda")
+UTIL = "Оленина, УТИЛЬ"
+SPOK_RE = re.compile(r"м[ао]хако|(?<![а-яёa-z])(?:спок|к\.?\s?ф\.?\s?х\.?)(?![а-яёa-z])", re.I)
+
+
+def util_val(rows, key):
+    return _v(rows, UTIL, key) or 0
 
 
 def _v(rows, name, key):
@@ -89,10 +95,12 @@ def home_stats():
     return {p: point_stats([i for i in items if i["point"] == p], day_list, p) for p in POINTS}
 
 
-def apk_records():
-    """Только владельцы с отметкой «забиты» или «заморожены» (убой прошёл в Меркурии). -> (records, skipped)"""
+def apk_records(year=None):
+    """Только владельцы с отметкой «забиты». year - календарный год актов. -> (records, skipped)"""
     recs, skipped = [], []
     for i in collect():
+        if year and not str(i["date"]).startswith(f"{year}-"):
+            continue
         if not i["slaughtered"]:
             skipped.append(f"{i['label']} · {i['owner']}")
             continue
@@ -102,12 +110,17 @@ def apk_records():
         name = i["owner"]
         if i["point"] == "tazovsky" and i["owner_type"] == "spk":
             kind = "brigade"
-        elif re.search(r"м[ао]хако", name.lower()) or re.match(r"\s*спок\b", name.lower()):
-            kind, name = "spok", "Мохако"          # все СПОК - одной строкой, как в отчёте
+        elif SPOK_RE.search(name):
+            kind, name = "spok", "Мохако"      # КФХ, СПОК и Мохако - одной строкой
         else:
             kind, name = "private", _person(name)
         r = i["rows"]
-        recs.append({"point": i["point"], "owner": name, "kind": kind,
+        recs.append({"point": i["point"], "owner": name, "kind": kind, "date": i["date"],
                      "free_heads": int(round(free_val(r, "qty_d"))), "free_kg": free_val(r, "w_d"),
-                     "proc_heads": int(round(proc_val(r, "qty_d"))), "proc_kg": proc_val(r, "w_d")})
+                     "proc_heads": int(round(proc_val(r, "qty_d"))), "proc_kg": proc_val(r, "w_d"),
+                     "util_heads": int(round(util_val(r, "qty_d"))), "util_kg": util_val(r, "w_d")})
     return recs, skipped
+
+
+def apk_years():
+    return sorted({int(a["date"][:4]) for a in act_store.list_acts()})

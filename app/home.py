@@ -63,23 +63,36 @@ def acts_list():
             f"<h1>Загруженные акты</h1><table><tr><th>Акт</th><th>Владельцы</th><th></th></tr>{rows}</table>")
 
 
+def _year_ctx(year):
+    today = datetime.date.today()
+    year = year or today.year
+    rep_date = today if year == today.year else datetime.date(year, 12, 31)
+    return year, rep_date, apk_report.load_baseline(year)
+
+
 @router.get("/apk", response_class=HTMLResponse)
-def apk_preview():
-    recs, skipped = dashboard.apk_records()
-    warn = ("<h3 class='n'>Не вошло в отчёт (нет отметки «забиты» или «заморожены»)</h3><ul>"
+def apk_preview(year: int = 0):
+    year, _, baseline = _year_ctx(year)
+    recs, skipped = dashboard.apk_records(year)
+    years = sorted(set(dashboard.apk_years()) | {year})
+    opts = "".join(f"<option {'selected' if y == year else ''}>{y}</option>" for y in years)
+    pick = f"<form method='get'>Отчётный год: <select name='year' onchange='this.form.submit()'>{opts}</select></form>"
+    warn = ("<h3 class='n'>Не вошло в отчёт (нет отметки «забиты»)</h3><ul>"
             + "".join(f"<li>{e(s)}</li>" for s in skipped) + "</ul>") if skipped else ""
-    body = apk_report.preview_html(recs) if recs else "<p class='err'>Нет ни одного владельца с отметкой. Отметьте убой в окне помощника.</p>"
+    body = (apk_report.preview_html(recs, baseline) if (recs or baseline)
+            else "<p class='err'>За этот год нет ни одного владельца с отметкой.</p>")
     return (f"<!doctype html><meta charset='utf-8'><title>Отчёт для АПК</title>{STYLE}"
-            "<p><a href='/admin'>← на главную</a></p><h1>Предпросмотр отчёта для АПК</h1>"
-            "<p>Только парное мясо, только владельцы с отметкой убоя. К файлу добавится лист «С января по ноябрь» без изменений.</p>"
-            f"{body}<p><a href='/apk.xlsx'><button>Скачать Excel</button></a></p>{warn}")
+            "<p><a href='/admin'>← на главную</a></p><h1>Предпросмотр отчёта для АПК</h1>" + pick +
+            "<p>Нарастающий итог за год: данные января (data/apk_baseline.json) и убойная кампания с ноября. "
+            "Только парное мясо, только владельцы с отметкой убоя. Утиль выведен отдельно.</p>"
+            f"{body}<p><a href='/apk.xlsx?year={year}'><button>Скачать Excel</button></a></p>{warn}")
 
 
 @router.get("/apk.xlsx")
-def apk_download():
-    recs, _ = dashboard.apk_records()
-    today = datetime.date.today()
-    data = apk_report.build_xlsx_bytes(recs, today)
-    name = quote(f"otchet-po-uboiu-dlia-APK-{today:%d.%m.%Y}.xlsx")
+def apk_download(year: int = 0):
+    year, rep_date, baseline = _year_ctx(year)
+    recs, _ = dashboard.apk_records(year)
+    data = apk_report.build_xlsx_bytes(recs, rep_date, baseline)
+    name = quote(f"otchet-po-uboiu-dlia-APK-{rep_date:%d.%m.%Y}.xlsx")
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
