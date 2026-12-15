@@ -12,7 +12,7 @@
   ],
   "freeze_delay_days": 1,
   "shelf_life": {
-    "fresh_days": 10,
+    "fresh_days": 14,
     "frozen_carcass_months": 18,
     "frozen_other_months": 12
   },
@@ -96,7 +96,7 @@
   "purpose_hint": {
     "people": "для переработки … в пищу людям",
     "animals": "для переработки … в корм животным",
-    "util": "для утилизации",
+    "util": "на утилизацию",
     "deactivate": "для переработки с обеззараживанием … в пищу людям",
     "technical": "для технических целей",
     "food": "в пищу людям",
