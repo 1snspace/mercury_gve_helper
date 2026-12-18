@@ -48,10 +48,12 @@ def _hex(color, theme):
     return None
 
 
-def _template():
-    mt = os.path.getmtime(ae.TEMPLATE)
-    if _cache.get("mt") != mt:
-        wb = openpyxl.load_workbook(ae.TEMPLATE)
+def _template(path=None):
+    path = path or ae.TEMPLATE
+    mt = os.path.getmtime(path)
+    cur = _cache.get(path)
+    if cur is None or cur["mt"] != mt:
+        wb = openpyxl.load_workbook(path)
         ws = wb.active
         widths, hidden = {}, set()
         for key, dim in ws.column_dimensions.items():
@@ -61,9 +63,10 @@ def _template():
                 if dim.hidden:
                     hidden.add(c)
         merges = [r for r in ws.merged_cells.ranges if r.max_row <= 6]
-        _cache.update(mt=mt, ws=ws, theme=_theme_colors(wb), widths=widths, hidden=hidden, merges=merges,
-                      default_w=ws.sheet_format.defaultColWidth or 8.43)
-    return _cache
+        cur = dict(mt=mt, ws=ws, theme=_theme_colors(wb), widths=widths, hidden=hidden,
+                   merges=merges, default_w=ws.sheet_format.defaultColWidth or 8.43)
+        _cache[path] = cur
+    return cur
 
 
 def _side(side, theme):
@@ -154,12 +157,13 @@ def _display(act, spec):
 
 
 def sheet_views(act):
-    t = _template()
-    ws, theme = t["ws"], t["theme"]
     variant = ae.variant_of(act["point"])
+    anti = variant == "antipauta"
+    t = _template(ae.TEMPLATE_ANTIPAUTA if anti else ae.TEMPLATE)
+    ws, theme = t["ws"], t["theme"]
     spec = ae.row_spec(variant)
     owners = act["owners"]
-    sizes = ae.split_sheets(len(owners))
+    sizes = ae.split_sheets(len(owners), 4 if anti else 2)
     base = [sum(sizes[:i]) for i in range(len(sizes))]
     raw, tot = _display(act, spec)
     body_end = 6 + len(spec)
@@ -171,12 +175,15 @@ def sheet_views(act):
             hidden.update(range(4 + 3 * j, 7 + 3 * j))
         if not last:
             hidden.update(range(16, 20))
+        if anti:
+            hidden.add(19)
         vis = [c for c in range(1, LAST_COL + 1)
                if c not in hidden and (t["widths"].get(c) or t["default_w"]) >= 1]
         cols = [max(round(((t["widths"].get(c) or t["default_w"]) * 7 + 5) * SC), 8) for c in vis]
         rows_layout = [(r, r) for r in range(1, 7)]
         rows_layout += [(7 + i, sp["src"]) for i, sp in enumerate(spec)]
-        rows_layout += [(body_end + 1, 35)] + [(body_end + 2 + o, 36 + o) for o in range(5)]
+        foot_src = 39 if anti else 36
+        rows_layout += [(body_end + 1, foot_src - 1)] + [(body_end + 2 + o, foot_src + o) for o in range(5)]
         covered, rows_out = set(), []
         merges = {(m.min_row, m.min_col): m for m in t["merges"]}
         from_merge = {(r, c) for m in t["merges"] for r in range(m.min_row, m.max_row + 1)
@@ -243,7 +250,8 @@ def sheet_views(act):
                         else:
                             cell["t"] = _fmt(raw(oi, sp["name"], fld), w > 0) if not (sp["name"] == "__other" and w == 0) else ""
                     elif c in (16, 17, 18, 19) and sp["kind"] != "plain" and last:
-                        which = {16: "qty_d", 17: "w_d", 19: "w_f"}.get(c)
+                        which = ({16: "qty_d", 17: "w_d", 18: "w_f"} if anti
+                                 else {16: "qty_d", 17: "w_d", 19: "w_f"}).get(c)
                         if which:
                             v = tot(sp["name"], which)
                             if sp["kind"] == "count" and which != "qty_d":

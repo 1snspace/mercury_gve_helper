@@ -94,8 +94,41 @@ def variant_of(point):
         return "antipauta"
     return "common"
 
+def antipauta_spec():
+    spec = []
+
+    def add(name, src, kind, group=None, label=None, unit=None, children=None):
+        spec.append({"name": name, "src": src, "kind": kind, "group": group, "label": label,
+                     "unit": unit, "children": children or []})
+
+    add(N_ALL, 7, "total", children=[N_OVAL, N_FIN, N_PROV, N_UTIL])
+    for i, s in enumerate((8, 9, 10, 11)):
+        add(f"__plain{i}", s, "plain")
+    add(N_OVAL, 12, "sum", children=[N_ADULT, N_CALF])
+    for n, s in ((N_ADULT, 13), (N_CALF, 14), (N_FIN, 15), (N_PROV, 16), (N_UTIL, 17)):
+        add(n, s, "leaf", "meat")
+    add("Мясо обрезь", 18, "leaf", "meat", label="Мясо обрезь", unit="Кг")
+    add("__sub", 19, "sum", children=EDIBLE_COMMON)
+    styles = {"Язык": 20, "Сердце": 21, "Печень": 22, "Почки": 23,
+              "Сердечный клапан": 24, "Калтык": 25}
+    for n in EDIBLE_COMMON:
+        add(n, styles[n], "leaf", "sub", label=n if n in ("Сердечный клапан", "Калтык") else None,
+            unit="Кг" if n in ("Сердечный клапан", "Калтык") else None)
+    add("__nonfood", 26, "sum", children=NONFOOD)
+    for n, s in zip(NONFOOD, (27, 28, 29, 30)):
+        add(n, s, "leaf", "sub", label=n, unit="Кг")
+    add("__other", 31, "sum", children=[N_HEAD, N_SKIN, N_OVOD, N_HOOF, N_WASTE])
+    add(N_HEAD, 32, "leaf", "head")
+    add(N_SKIN, 33, "leaf", "skin")
+    add(N_OVOD, 34, "leaf", "skin")
+    add(N_CAMUS, 35, "count", "camus")
+    add(N_HOOF, 36, "leaf", "hooves")
+    add(N_WASTE, 37, "leaf", "waste")
+    return spec
 
 def row_spec(variant):
+    if variant == "antipauta":
+        return antipauta_spec()
     spec = []
 
     def add(name, src, kind, group=None, label=None, unit=None, children=None):
@@ -459,11 +492,15 @@ def split_sheets(n, per=2):
 def render(act, mark=True):
     variant = variant_of(act["point"])
     spec = row_spec(variant)
-    wb = openpyxl.load_workbook(TEMPLATE)
+    path = TEMPLATE_ANTIPAUTA if variant == "antipauta" else TEMPLATE
+    wb = openpyxl.load_workbook(path)
     src = wb.active
+    for extra in wb.worksheets[1:]:
+        wb.remove(extra)
     src.title = "__шаблон"
     owners = act["owners"]
-    sizes = split_sheets(len(owners))
+    per = 4 if variant == "antipauta" else 2
+    sizes = split_sheets(len(owners), per)
     names = [f"Лист{i + 1}" for i in range(len(sizes))]
     rowno = {sp["name"]: 7 + i for i, sp in enumerate(spec)}
     body_end = 6 + len(spec)
@@ -487,7 +524,7 @@ def render(act, mark=True):
         ws = wb.copy_worksheet(src)
         ws.title = names[si]
         for rng in list(ws.merged_cells.ranges):
-            if rng.min_row >= 36:
+            if rng.min_row >= (38 if variant == "antipauta" else 36):
                 ws.unmerge_cells(str(rng))
         for r in range(7, 80):
             for c in range(1, ncols + 1):
@@ -547,41 +584,57 @@ def render(act, mark=True):
                         if mark and st in FILL:
                             cell.fill = FILL[st]
             if kind in ("total", "sum"):
-                for col in (16, 17, 18, 19):
-                    if sp["name"] == "__other" and col in (16, 18):
+                cols = (16, 17, 18) if variant == "antipauta" else (16, 17, 18, 19)
+                for col in cols:
+                    skip = (16,) if variant == "antipauta" else (16, 18)
+                    if sp["name"] == "__other" and col in skip:
                         continue
-                    if col == 18 and sp["name"] not in (N_ALL, N_OVAL):
+                    if col == 18 and variant != "antipauta" and sp["name"] not in (N_ALL, N_OVAL):
                         continue
                     if not child_rows:
                         continue
                     ws.cell(r, col).value = "=" + "+".join(f"{CL(col)}{cr}" for cr in child_rows)
             else:
-                for col, which in ((16, 0), (17, 1), (19, 2)):
+                pairs = ((16, 0), (17, 1), (18, 2)) if variant == "antipauta" else ((16, 0), (17, 1), (19, 2))
+                for col, which in pairs:
                     if kind == "count" and which > 0:
                         continue
                     t = terms(r, which, si, last)
                     ws.cell(r, col).value = "=" + "+".join(t) if t else 0
-                if sp["group"] in ("meat", "head", "skin", "camus") and sp["name"] != "Мясо обрезь":
+                if variant != "antipauta" and sp["group"] in ("meat", "head", "skin", "camus") and sp["name"] != "Мясо обрезь":
                     ws.cell(r, 18).value = f"=P{r}"
-            for col in (16, 18):
-                ws.cell(r, col).number_format = "0"
-            for col in (17, 19, 20, 21, 22):
-                ws.cell(r, col).number_format = "0.00"
-            if ws.cell(r, 19).value is not None:
-                ws.cell(r, 20).value = f"=S{r}"
-                ws.cell(r, 21).value = f"=Q{r}-S{r}"
-                if kind == "leaf":
-                    tw = terms(r, 1, si, last)
-                    if tw:
-                        ws.cell(r, 22).value = f"=IFERROR(U{r}/(" + "+".join(f"({t}>0)" for t in tw) + "),0)"
+            if variant == "antipauta":
+                ws.cell(r, 16).number_format = "0"
+                for col in (17, 18, 20, 21, 22):
+                    ws.cell(r, col).number_format = "0.00"
+                if ws.cell(r, 18).value is not None:
+                    ws.cell(r, 20).value = f"=R{r}"
+                    ws.cell(r, 21).value = f"=Q{r}-R{r}"
+                    if kind == "leaf":
+                        tw = terms(r, 1, si, last)
+                        if tw:
+                            ws.cell(r, 22).value = f"=IFERROR(U{r}/(" + "+".join(f"({t}>0)" for t in tw) + "),0)"
+            else:
+                for col in (16, 18):
+                    ws.cell(r, col).number_format = "0"
+                for col in (17, 19, 20, 21, 22):
+                    ws.cell(r, col).number_format = "0.00"
+                if ws.cell(r, 19).value is not None:
+                    ws.cell(r, 20).value = f"=S{r}"
+                    ws.cell(r, 21).value = f"=Q{r}-S{r}"
+                    if kind == "leaf":
+                        tw = terms(r, 1, si, last)
+                        if tw:
+                            ws.cell(r, 22).value = f"=IFERROR(U{r}/(" + "+".join(f"({t}>0)" for t in tw) + "),0)"
         foot = body_end + 2
         if has_marks and last:
             ws.cell(body_end + 1, 2).value = FOOTNOTE
+        fs = 39 if variant == "antipauta" else 36
         for off in range(0, 5):
             for c in range(1, ncols + 1):
-                ws.cell(foot + off, c)._style = copy.copy(src.cell(36 + off, c)._style)
+                ws.cell(foot + off, c)._style = copy.copy(src.cell(fs + off, c)._style)
                 ws.cell(foot + off, c).value = None
-            ws.cell(foot + off, 2).value = src.cell(36 + off, 2).value
+            ws.cell(foot + off, 2).value = src.cell(fs + off, 2).value
         if variant == "tazovsky":
             ws.cell(foot + 1, 4).value = src.cell(37, 4).value
             ws.cell(foot + 4, 4).value = src.cell(40, 4).value
