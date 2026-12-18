@@ -36,6 +36,7 @@ EDIBLE_COMMON = EDIBLE + ["Сердечный клапан", "Калтык"]
 NONFOOD = ["Язык финноз", "Сердце финноз", "Печень финноз", "Почки финноз"]
 
 ANTIPAUTA_FREEZE_PCT = 3.0  # Антипаюта: головы, копыта, биоотходы — выморозка от парного веса, %
+ANTIPAUTA_PER = {"head": 5.2, "skin": 7.5, "ovod": 7.8, "hooves": 0.23, "waste": 10.2}
 DEFAULTS = {
     "mode": "offset", "camus_per_head": 4, "round_digits": 1, "k_default": 2.5,
     "offset": {"head": [6, 5], "skin": [8, 7], "hooves_minus": 2, "waste_minus": 5},
@@ -422,24 +423,32 @@ def suggest(act):
 
         def dressed_and_frozen(row, group):
             qty = cur(row, "qty_d")
-            if point == "antipauta" and group in ("head", "hooves", "waste"):
-                if not cur(row, "w_d"):
-                    if group == "head":
-                        if qty:
-                            pn = s["offset"]["head"][0]
-                            put(row, "w_d", qty * pn, f"{pn:g} кг на штуку")
-                    else:
-                        total = by_norm(group)
-                        if total:
-                            put(row, "w_d", total, "норма на взрослого и телёнка")
-                        else:
-                            notes.append(f"{name}: «{row}» не рассчитано: норма на голову не задана в Правилах")
+            if point == "antipauta" and group in ("head", "skin", "hooves", "waste"):
+                heads = cur(N_ALL, "qty_d") or 0
+                wd = None
+                if row == N_HEAD and heads:
+                    wd = heads * 5.2
+                elif row == N_SKIN:
+                    ovod = cur(N_OVOD, "qty_d")
+                    q = qty if qty is not None else (heads - ovod if (ovod is not None and heads) else None)
+                    if q:
+                        wd = q * 7.5
+                elif row == N_OVOD:
+                    q = qty if qty is not None else (heads - (cur(N_SKIN, "qty_d") or 0) if heads else None)
+                    if q:
+                        wd = q * 7.8
+                elif row == N_HOOF:
+                    camus = cur(N_CAMUS, "qty_d") or (heads * s["camus_per_head"] if heads else 0)
+                    if camus:
+                        wd = camus * 0.23
+                elif row == N_WASTE and heads:
+                    wd = heads * 10.2
+                if wd and not cur(row, "w_d"):
+                    put(row, "w_d", wd, "по норме Антипаюты")
                 if cur(row, "w_d") and not cur(row, "w_f"):
-                    k = _f((s["k"].get(point) or {}).get(group))
-                    k = ANTIPAUTA_FREEZE_PCT if k is None else k
-                    put(row, "w_f", cur(row, "w_d") * (1 - k / 100), f"парной × (1 − {k:g}%)")
+                    put(row, "w_f", cur(row, "w_d") * (1 - ANTIPAUTA_FREEZE_PCT / 100), "минус 3% от парного")
                 return
-            if (s["mode"] == "offset" or point == "antipauta") and group in ("head", "skin"):
+            if s["mode"] == "offset" and group in ("head", "skin"):
                 pn, fn = s["offset"][group]
                 if qty:
                     put(row, "w_d", qty * pn, f"{pn:g} кг на штуку")
@@ -604,7 +613,7 @@ def render(act, mark=True):
         wb.remove(extra)
     src.title = "__шаблон"
     owners = act["owners"]
-    per = 4 if variant == "antipauta" else 2
+    per = 2
     sizes = split_sheets(len(owners), per)
     names = [f"Лист{i + 1}" for i in range(len(sizes))]
     rowno = {sp["name"]: 7 + i for i, sp in enumerate(spec)}
@@ -612,7 +621,7 @@ def render(act, mark=True):
     has_marks = mark and any(v in ("calc", "manual") for v in act["status"].values())
     owner_base = [sum(sizes[:i]) for i in range(len(sizes))]
     dt = datetime.date.fromisoformat(act["date"])
-    ncols = 29
+    ncols = 41 if variant == "antipauta" else 29
 
     def terms(rn, which, cur_idx, last):
         out = []
@@ -640,14 +649,16 @@ def render(act, mark=True):
         ws["B1"] = 'ООО "Тазовские олени"' if variant == "common" else src["B1"].value
         ws["B2"] = POINT_PLACE.get(act["point"], "")
         ws["B3"] = f"Сводный акт приема передачи продукции на склад № {act.get('number') or ''}".rstrip()
-        for j in range(4):
+        slots = 8 if variant == "antipauta" else 4
+        tcol = 28 if variant == "antipauta" else 16
+        for j in range(slots):
             ws.cell(4, 4 + 3 * j).value = (owners[owner_base[si] + j]["name"] if j < k else None)
             if j >= k:
                 for c in range(4 + 3 * j, 7 + 3 * j):
                     ws.column_dimensions[CL(c)].hidden = True
-        ws["P4"] = f"ИТОГО ЗА {dt:%d.%m.%Y}" if last else "ИТОГО ПО ЛИСТУ"
+        ws.cell(4, tcol).value = f"ИТОГО ЗА {dt:%d.%m.%Y}" if last else "ИТОГО ПО ЛИСТУ"
         if not last:
-            for c in range(16, 20):
+            for c in range(tcol, tcol + 4):
                 ws.column_dimensions[CL(c)].hidden = True
         for idx, sp in enumerate(spec):
             r = 7 + idx
@@ -662,7 +673,7 @@ def render(act, mark=True):
                 label = src.cell(7, 2).value
             ws.cell(r, 2).value = label
             ws.cell(r, 3).value = unit
-            ws.cell(r, 23).value = label
+            ws.cell(r, 35 if variant == "antipauta" else 23).value = label
             if kind == "plain":
                 continue
             child_rows = [rowno[c] for c in sp["children"]]
@@ -689,9 +700,9 @@ def render(act, mark=True):
                         if mark and st in FILL:
                             cell.fill = FILL[st]
             if kind in ("total", "sum"):
-                cols = (16, 17, 18) if variant == "antipauta" else (16, 17, 18, 19)
+                cols = (28, 29, 30) if variant == "antipauta" else (16, 17, 18, 19)
                 for col in cols:
-                    skip = (16,) if variant == "antipauta" else (16, 18)
+                    skip = (28,) if variant == "antipauta" else (16, 18)
                     if sp["name"] == "__other" and col in skip:
                         continue
                     if col == 18 and variant != "antipauta" and sp["name"] not in (N_ALL, N_OVAL):
@@ -700,7 +711,7 @@ def render(act, mark=True):
                         continue
                     ws.cell(r, col).value = "=" + "+".join(f"{CL(col)}{cr}" for cr in child_rows)
             else:
-                pairs = ((16, 0), (17, 1), (18, 2)) if variant == "antipauta" else ((16, 0), (17, 1), (19, 2))
+                pairs = ((28, 0), (29, 1), (30, 2)) if variant == "antipauta" else ((16, 0), (17, 1), (19, 2))
                 for col, which in pairs:
                     if kind == "count" and which > 0:
                         continue
@@ -709,16 +720,13 @@ def render(act, mark=True):
                 if variant != "antipauta" and sp["group"] in ("meat", "head", "skin", "camus") and sp["name"] != "Мясо обрезь":
                     ws.cell(r, 18).value = f"=P{r}"
             if variant == "antipauta":
-                ws.cell(r, 16).number_format = "0"
-                for col in (17, 18, 20, 21, 22):
+                ws.cell(r, 28).number_format = "0"
+                for col in (29, 30, 32, 33, 34):
                     ws.cell(r, col).number_format = "0.00"
-                if ws.cell(r, 18).value is not None:
-                    ws.cell(r, 20).value = f"=R{r}"
-                    ws.cell(r, 21).value = f"=Q{r}-R{r}"
-                    if kind == "leaf":
-                        tw = terms(r, 1, si, last)
-                        if tw:
-                            ws.cell(r, 22).value = f"=IFERROR(U{r}/(" + "+".join(f"({t}>0)" for t in tw) + "),0)"
+                if ws.cell(r, 30).value is not None:
+                    ws.cell(r, 32).value = f"=AD{r}"
+                    ws.cell(r, 33).value = f"=AC{r}-AD{r}"
+                    ws.cell(r, 34).value = f"=IFERROR(AG{r}/AC{r}*100,0)"
             else:
                 for col in (16, 18):
                     ws.cell(r, col).number_format = "0"

@@ -9,7 +9,7 @@ from openpyxl.utils import get_column_letter as CL
 from . import act_editor as ae
 
 SC = 1.0           # масштаб в пикселях; общий масштаб страницы регулируется на странице
-LAST_COL = 23      # A..W
+LAST_COL = 23      # A..W (Тазовский, Гыда); у Антипаюты A..AI, см. sheet_views
 _cache = {}
 
 
@@ -163,7 +163,11 @@ def sheet_views(act):
     ws, theme = t["ws"], t["theme"]
     spec = ae.row_spec(variant)
     owners = act["owners"]
-    sizes = ae.split_sheets(len(owners), 4 if anti else 2)
+    sizes = ae.split_sheets(len(owners), 2)
+    slots = 8 if anti else 4
+    tcol = 28 if anti else 16
+    lcol = tcol + 7
+    last_col = lcol
     base = [sum(sizes[:i]) for i in range(len(sizes))]
     raw, tot = _display(act, spec)
     body_end = 6 + len(spec)
@@ -171,13 +175,13 @@ def sheet_views(act):
     for si, k in enumerate(sizes):
         last = si == len(sizes) - 1
         hidden = set(t["hidden"])
-        for j in range(k, 4):
+        for j in range(k, slots):
             hidden.update(range(4 + 3 * j, 7 + 3 * j))
         if not last:
-            hidden.update(range(16, 20))
+            hidden.update(range(tcol, tcol + 4))
         if anti:
-            hidden.add(19)
-        vis = [c for c in range(1, LAST_COL + 1)
+            hidden.add(tcol + 3)
+        vis = [c for c in range(1, last_col + 1)
                if c not in hidden and (t["widths"].get(c) or t["default_w"]) >= 1]
         cols = [max(round(((t["widths"].get(c) or t["default_w"]) * 7 + 5) * SC), 8) for c in vis]
         rows_layout = [(r, r) for r in range(1, 7)]
@@ -220,12 +224,12 @@ def sheet_views(act):
                     if c == 2:
                         cell["t"] = f"Сводный акт приема передачи продукции на склад № {act.get('number') or ''}".rstrip()
                 elif tr == 4:
-                    if c in (2, 3, 23):
+                    if c in (2, 3, lcol):
                         cell["t"] = ws.cell(4, c).value or ""
-                    elif c in (4, 7, 10, 13) and (c - 4) // 3 < k:
+                    elif 4 <= c < tcol and (c - 4) % 3 == 0 and (c - 4) // 3 < k:
                         cell["name"] = base[si] + (c - 4) // 3
                         cell["t"] = owners[cell["name"]]["name"]
-                    elif c == 16:
+                    elif c == tcol:
                         dt = act["date"].split("-")
                         cell["t"] = f"ИТОГО ЗА {dt[2]}.{dt[1]}.{dt[0]}"
                 elif tr == 6:
@@ -235,11 +239,11 @@ def sheet_views(act):
                     unit = sp["unit"] or ws.cell(sr, 3).value
                     if sp["name"] == ae.N_ALL:
                         label = ws.cell(7, 2).value
-                    if c == 2 or c == 23:
+                    if c == 2 or c == lcol:
                         cell["t"] = label or ""
                     elif c == 3:
                         cell["t"] = unit or ""
-                    elif 4 <= c <= 15 and sp["kind"] != "plain":
+                    elif 4 <= c < tcol and sp["kind"] != "plain":
                         j, w = (c - 4) // 3, (c - 4) % 3
                         oi = base[si] + j
                         fld = ae.FIELDS[w]
@@ -252,10 +256,10 @@ def sheet_views(act):
                                 cell["v"] = (owners[oi]["rows"].get(sp["name"]) or {}).get(fld)
                         else:
                             cell["t"] = _fmt(raw(oi, sp["name"], fld), w > 0) if not (sp["name"] == "__other" and w == 0) else ""
-                    elif c in (16, 17, 18, 19) and sp["kind"] != "plain" and last:
-                        which = ({16: "qty_d", 17: "w_d", 18: "w_f"} if anti
+                    elif tcol <= c <= tcol + 3 and sp["kind"] != "plain" and last:
+                        which = ({tcol: "qty_d", tcol + 1: "w_d", tcol + 2: "w_f"} if anti
                                  else {16: "qty_d", 17: "w_d", 19: "w_f"}).get(c)
-                        if anti and c == 18 and sp["kind"] == "leaf" and sp["group"] in ("meat", "sub"):
+                        if anti and c == tcol + 2 and sp["kind"] == "leaf" and sp["group"] in ("meat", "sub"):
                             cell["k"] = ["T", sp["name"], "w_f"]
                             cell["v"] = (act.get("totals_f") or {}).get(sp["name"])
                         elif which:
@@ -263,7 +267,7 @@ def sheet_views(act):
                             if sp["kind"] == "count" and which != "qty_d":
                                 v = None
                             cell["t"] = _fmt(v, which != "qty_d")
-                        elif c == 18 and (sp["name"] in (ae.N_ALL, ae.N_OVAL) or
+                        elif c == tcol + 2 and (sp["name"] in (ae.N_ALL, ae.N_OVAL) or
                                           (sp["group"] in ("meat", "head", "skin", "camus") and sp["name"] != "Мясо обрезь")):
                             cell["t"] = _fmt(tot(sp["name"], "qty_d"), False)
                 elif tr > body_end + 1:

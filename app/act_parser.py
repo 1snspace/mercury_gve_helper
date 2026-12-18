@@ -287,6 +287,8 @@ def parse_act(path, filename="", date_override=None, point_override=None, only_s
         tot_cols = _block_cols(ws, sub, lay["totals"][0][0], lay["totals"][0][1]) if lay["totals"] else None
         recs = {n: {} for n, _ in own_cols}
         total_rows = {}
+        total_title = lay["totals"][0][2] if lay["totals"] else "ИТОГО"
+        day_total = not _norm(total_title).startswith("итого по листу")
         for r in range(sub + 1, ws.max_row + 1):
             label = ws.cell(r, 2).value
             if label is None:
@@ -311,6 +313,10 @@ def parse_act(path, filename="", date_override=None, point_override=None, only_s
                         c = cols.get(key)
                         if c:
                             xs.append(_cnum(ws.cell(r, c)))
+                    if day_total:
+                        for sc in scopes.values():
+                            if "full_name" in sc:
+                                xs.append((sc["rows"].get(name) or {}).get(key))
                     xs = [x for x in xs if x is not None]
                     return round(sum(xs), 3) if xs else None
 
@@ -326,8 +332,8 @@ def parse_act(path, filename="", date_override=None, point_override=None, only_s
                         if t is not None and o and abs(t - o) > TOL:
                             notes.append(f"{name}: {key} ИТОГО {t:g} ≠ сумма по владельцам {o:g}")
                 total_rows[name] = rec
-        title = lay["totals"][0][2] if lay["totals"] else "ИТОГО"
-        if total_rows and not _norm(title).startswith("итого по листу") \
+        title = total_title
+        if total_rows and day_total \
                 and not any(sc["rows"] == total_rows for sc in scopes.values()):
             first = TOTAL not in scopes
             key = TOTAL if first else f"{TOTAL}:{ws.title}"
