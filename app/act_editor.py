@@ -315,26 +315,27 @@ def validate(act):
         sq = _sum([(rows.get(N_SKIN) or {}).get("qty_d"), (rows.get(N_OVOD) or {}).get("qty_d")])
         if h and sq and abs(sq - h) > 0.5:
             add(i, N_SKIN, "qty_d", "warn", "skins_count", f"{name}: шкур {sq:g}, туш {h:g}")
-            if anti:
-                totals = act.get("totals_f") or {}
-                for sp in spec:
-                    if sp["group"] not in ("meat", "sub"):
-                        continue
-                    n = sp["name"]
-                    wd = sum(((o["rows"].get(n) or {}).get("w_d") or 0) for o in act["owners"])
-                    if wd <= 0:
-                        continue
-                    tf = _f(totals.get(n))
-                    if not tf:
-                        add("T", n, "w_f", "warn", "no_total_f", f"«{n}»: не указан общий замороженный вес за день")
-                    elif tf > wd:
-                        add("T", n, "w_f", "error", "total_gt_dressed",
-                            f"«{n}»: общий замороженный вес {tf:g} больше парного {wd:g}")
-                    else:
-                        pct = (wd - tf) / wd * 100
-                        if pct < lo or pct > hi:
-                            add("T", n, "w_f", "error", "total_freeze_range",
-                                f"«{n}»: выморозка за день {pct:.2f}%, норма {p:g}% ± {tol:g} п.п.")
+    if anti:
+        totals = act.get("totals_f") or {}
+        for sp in spec:
+            if sp["group"] not in ("meat", "sub"):
+                continue
+            n = sp["name"]
+            wd = sum(((o["rows"].get(n) or {}).get("w_d") or 0) for o in act["owners"])
+            if wd <= 0:
+                continue
+            tf = _f(totals.get(n))
+            if not tf:
+                add("T", n, "w_f", "warn", "no_total_f", f"«{n}»: не указан общий замороженный вес за день")
+            elif tf > wd:
+                add("T", n, "w_f", "error", "total_gt_dressed",
+                    f"«{n}»: общий замороженный вес {tf:g} больше парного {wd:g}")
+            else:
+                pct = (wd - tf) / wd * 100
+                kc = k_for(s, "antipauta", sp["group"])
+                if pct < kc - tol or pct > kc + tol:
+                    add("T", n, "w_f", "error", "total_freeze_range",
+                        f"«{n}»: выморозка за день {pct:.2f}%, норма {kc:g}% ± {tol:g} п.п.")
     return issues
 
 
