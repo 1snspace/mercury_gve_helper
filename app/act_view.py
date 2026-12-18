@@ -244,7 +244,10 @@ def sheet_views(act):
                         oi = base[si] + j
                         fld = ae.FIELDS[w]
                         if sp["kind"] in ("leaf", "count"):
-                            if sp["kind"] == "leaf" or w == 0:
+                            if anti and fld == "w_f" and sp["group"] in ("meat", "sub"):
+                                v = (owners[oi]["rows"].get(sp["name"]) or {}).get(fld)
+                                cell["t"] = _fmt(v, True) if v else ""
+                            elif sp["kind"] == "leaf" or w == 0:
                                 cell["k"] = [oi, sp["name"], fld]
                                 cell["v"] = (owners[oi]["rows"].get(sp["name"]) or {}).get(fld)
                         else:
@@ -252,7 +255,10 @@ def sheet_views(act):
                     elif c in (16, 17, 18, 19) and sp["kind"] != "plain" and last:
                         which = ({16: "qty_d", 17: "w_d", 18: "w_f"} if anti
                                  else {16: "qty_d", 17: "w_d", 19: "w_f"}).get(c)
-                        if which:
+                        if anti and c == 18 and sp["kind"] == "leaf" and sp["group"] in ("meat", "sub"):
+                            cell["k"] = ["T", sp["name"], "w_f"]
+                            cell["v"] = (act.get("totals_f") or {}).get(sp["name"])
+                        elif which:
                             v = tot(sp["name"], which)
                             if sp["kind"] == "count" and which != "qty_d":
                                 v = None

@@ -247,6 +247,7 @@ def validate(act):
     camus_per = s["camus_per_head"]
     issues = []
     spec = data_rows(variant_of(act["point"]))
+    anti = variant_of(act["point"]) == "antipauta"
 
     def add(i, row, field, level, code, msg):
         issues.append({"owner": i, "row": row, "field": field, "level": level, "code": code, "message": msg})
@@ -273,10 +274,17 @@ def validate(act):
                     f"{name}, «{n}»: замороженный вес {wf:g} больше парного {wd:g}")
             elif wd and wd > 0 and wf and wf > 0 and grp in ("meat", "sub"):
                 pct = (wd - wf) / wd * 100
-                if pct < lo or pct > hi:
+                if anti:
+                    if pct > 15:
+                        add(i, n, "w_f", "error", "freeze_owner_max",
+                            f"{name}, «{n}»: выморозка {pct:.2f}% больше 15%")
+                    elif pct > 10:
+                        add(i, n, "w_f", "warn", "freeze_owner_high",
+                            f"{name}, «{n}»: выморозка {pct:.2f}% больше 10%")
+                elif pct < lo or pct > hi:
                     add(i, n, "w_f", "error", "freeze_range",
                         f"{name}, «{n}»: выморозка {pct:.2f}%, норма {p:g}% ± {tol:g} п.п.")
-            if wd and (wf is None or wf == 0):
+            if wd and (wf is None or wf == 0) and not (anti and grp in ("meat", "sub")):
                 add(i, n, "w_f", "warn", "no_frozen", f"{name}, «{n}»: нет замороженного веса")
             if wf and (wd is None or wd == 0):
                 add(i, n, "w_d", "warn", "no_dressed", f"{name}, «{n}»: нет парного веса")
@@ -307,6 +315,26 @@ def validate(act):
         sq = _sum([(rows.get(N_SKIN) or {}).get("qty_d"), (rows.get(N_OVOD) or {}).get("qty_d")])
         if h and sq and abs(sq - h) > 0.5:
             add(i, N_SKIN, "qty_d", "warn", "skins_count", f"{name}: шкур {sq:g}, туш {h:g}")
+            if anti:
+                totals = act.get("totals_f") or {}
+                for sp in spec:
+                    if sp["group"] not in ("meat", "sub"):
+                        continue
+                    n = sp["name"]
+                    wd = sum(((o["rows"].get(n) or {}).get("w_d") or 0) for o in act["owners"])
+                    if wd <= 0:
+                        continue
+                    tf = _f(totals.get(n))
+                    if not tf:
+                        add("T", n, "w_f", "warn", "no_total_f", f"«{n}»: не указан общий замороженный вес за день")
+                    elif tf > wd:
+                        add("T", n, "w_f", "error", "total_gt_dressed",
+                            f"«{n}»: общий замороженный вес {tf:g} больше парного {wd:g}")
+                    else:
+                        pct = (wd - tf) / wd * 100
+                        if pct < lo or pct > hi:
+                            add("T", n, "w_f", "error", "total_freeze_range",
+                                f"«{n}»: выморозка за день {pct:.2f}%, норма {p:g}% ± {tol:g} п.п.")
     return issues
 
 
@@ -318,6 +346,7 @@ def suggest(act):
     point = act["point"]
     changes, notes = [], []
     act["snapshot"] = {"owners": copy.deepcopy([o["rows"] for o in act["owners"]]), "status": dict(act["status"])}
+    apply_totals(act)
 
     # 1. замороженный вес, указанный только в ИТОГО: делим между владельцами пропорционально парному
     for name, total in (act.get("totals_f") or {}).items():
@@ -367,7 +396,8 @@ def suggest(act):
                     v[f] = None
         H = heads(rows)
         for sp in data_rows(variant_of(point)):
-            if sp["group"] in ("meat", "sub") and cur(sp["name"], "w_d") and not cur(sp["name"], "w_f"):
+            if (sp["group"] in ("meat", "sub") and variant_of(point) != "antipauta"
+                    and cur(sp["name"], "w_d") and not cur(sp["name"], "w_f")):
                 k = k_for(s, point, sp["group"])
                 put(sp["name"], "w_f", cur(sp["name"], "w_d") * (1 - k / 100), f"парной × (1 − {k:g}%)")
         if not H:
@@ -408,7 +438,7 @@ def suggest(act):
                     k = ANTIPAUTA_FREEZE_PCT if k is None else k
                     put(row, "w_f", cur(row, "w_d") * (1 - k / 100), f"парной × (1 − {k:g}%)")
                 return
-            if s["mode"] == "offset" and group in ("head", "skin"):
+            if (s["mode"] == "offset" or point == "antipauta") and group in ("head", "skin"):
                 pn, fn = s["offset"][group]
                 if qty:
                     put(row, "w_d", qty * pn, f"{pn:g} кг на штуку")
@@ -447,6 +477,62 @@ def suggest(act):
         dressed_and_frozen(N_WASTE, "waste")
     return {"changes": changes, "notes": notes}
 
+def spread(total, weights, nd=2):
+    """Делит total между weights пропорционально. Сумма долей ровно равна total:
+    остатки от округления получают те, у кого дробная часть больше (метод наибольших остатков)."""
+    unit = 10 ** nd
+    units = int(round(total * unit))
+    s = sum(weights)
+    if units <= 0 or s <= 0:
+        return [None] * len(weights)
+    raw = [units * w / s for w in weights]
+    parts = [int(x) for x in raw]
+    left = units - sum(parts)
+    order = sorted(range(len(weights)), key=lambda i: raw[i] - parts[i], reverse=True)
+    for i in order[:left]:
+        parts[i] += 1
+    return [p / unit for p in parts]
+
+
+def apply_totals(act):
+    """Антипаюта: общий замороженный вес за день (колонка ИТОГО) раскладывается по убойщикам
+    пропорционально их парному весу. Возвращает True, если что-то изменилось."""
+    if variant_of(act["point"]) != "antipauta":
+        return False
+    changed = False
+    for sp in data_rows("antipauta"):
+        if sp["group"] not in ("meat", "sub"):
+            continue
+        name = sp["name"]
+        total = _f((act.get("totals_f") or {}).get(name))
+        idx = [i for i, o in enumerate(act["owners"]) if ((o["rows"].get(name) or {}).get("w_d") or 0) > 0]
+        if not total or total <= 0 or not idx:
+            continue
+        parts = spread(total, [act["owners"][i]["rows"][name]["w_d"] for i in idx])
+        for i, part in zip(idx, parts):
+            row = act["owners"][i]["rows"][name]
+            if row.get("w_f") != part:
+                row["w_f"] = part
+                changed = True
+            act["status"][f"{i}|{name}|w_f"] = "dist"
+    return changed
+
+
+def set_total_f(act, row, value):
+    """Записывает общий замороженный вес по строке и сразу раскладывает его по убойщикам."""
+    v = _f(value)
+    totals = act.setdefault("totals_f", {})
+    if v is None or v <= 0:
+        totals.pop(row, None)
+        act["status"].pop(f"T|{row}|w_f", None)
+        for i, o in enumerate(act["owners"]):
+            if act["status"].get(f"{i}|{row}|w_f") == "dist":
+                (o["rows"].get(row) or {})["w_f"] = None
+                act["status"].pop(f"{i}|{row}|w_f", None)
+    else:
+        totals[row] = v
+        act["status"][f"T|{row}|w_f"] = "manual"
+    apply_totals(act)
 
 def undo_suggest(act):
     snap = act.get("snapshot")

@@ -30,6 +30,8 @@ def _load(draft_id):
     act = ae.load_draft(draft_id)
     if act is None:
         raise KeyError(draft_id)
+    if ae.apply_totals(act):
+        ae.save_draft(draft_id, act)
     return act
 
 
@@ -65,9 +67,17 @@ def api_draft(draft_id: int):
 async def api_cell(draft_id: int, request: Request):
     b = await request.json()
     act = _load(draft_id)
-    if b.get("field") not in ae.FIELDS or not (0 <= int(b["owner"]) < len(act["owners"])):
+    if b.get("field") not in ae.FIELDS:
         return JSONResponse({"error": "Неверная ячейка"}, status_code=400)
-    ae.set_cell(act, int(b["owner"]), b["row"], b["field"], b.get("value"))
+    if b.get("owner") == "T":
+        if ae.variant_of(act["point"]) != "antipauta":
+            return JSONResponse({"error": "Общий замороженный вес есть только у Антипаюты"}, status_code=400)
+        ae.set_total_f(act, b["row"], b.get("value"))
+    else:
+        if not (0 <= int(b["owner"]) < len(act["owners"])):
+            return JSONResponse({"error": "Неверная ячейка"}, status_code=400)
+        ae.set_cell(act, int(b["owner"]), b["row"], b["field"], b.get("value"))
+        ae.apply_totals(act)
     ae.save_draft(draft_id, act)
     return JSONResponse(_pack(draft_id, act))
 
@@ -220,7 +230,7 @@ async function edChange(ev){
  const el=ev.target;
  if(el.dataset.k){
   const p=el.dataset.k.split('|');
-  ED.d=await edPost('/admin/api/editor/drafts/'+ED.id+'/cell',{owner:+p[0],row:p[1],field:p[2],value:el.value.trim()===''?null:el.value});
+    ED.d=await edPost('/admin/api/editor/drafts/'+ED.id+'/cell',{owner:(p[0]==='T'?'T':+p[0]),row:p[1],field:p[2],value:el.value.trim()===''?null:el.value});
   edRender();
  }else if(el.dataset.n!=null){
   ED.d=await edPost('/admin/api/editor/drafts/'+ED.id+'/owner',{owner:+el.dataset.n,name:el.value,owner_type:null});edRender();
