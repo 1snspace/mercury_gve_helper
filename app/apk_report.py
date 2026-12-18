@@ -58,6 +58,16 @@ def load_baseline(year):
     return (data.get(str(year)) or {}).get("ooo") or {}
 
 
+def load_baseline_spk(year):
+    """Данные СПК до начала кампании: {"private": [6 чисел]} - строка «Частный сектор» за январь-ноябрь."""
+    try:
+        with open(BASELINE_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return (data.get(str(year)) or {}).get("spk") or {}
+
+
 def aggregate(records):
     """-> {"ooo": {point: {"spok": [rows], "private": [rows]}}, "spk": [rows]}; владельцы без повторов."""
     acc = OrderedDict()
@@ -234,11 +244,11 @@ def _util_header(ws):
         ws.column_dimensions[L].width = w if w else 16
 
 
-def _separator(ws, r, text):
-    ws.cell(r, 1, text)
-    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=LAST_COL)
-    ws.cell(r, 1).font = Font(name="Times New Roman", size=11, bold=True)
-    ws.cell(r, 1).alignment = Alignment(horizontal="center")
+def _separator(ws, r, text, first_col=1):
+    ws.cell(r, first_col, text)
+    ws.merge_cells(start_row=r, start_column=first_col, end_row=r, end_column=LAST_COL)
+    ws.cell(r, first_col).font = Font(name="Times New Roman", size=11, bold=True)
+    ws.cell(r, first_col).alignment = Alignment(horizontal="center")
 
 
 def build_workbook(records, report_date, baseline=None, template=TEMPLATE):
@@ -289,19 +299,22 @@ def build_workbook(records, report_date, baseline=None, template=TEMPLATE):
     ws.title = f"СПК {year}"
     _clear(ws, 9); _util_header(ws)
     ws["A4"] = f"по состоянию на ____________{d}______________"
+    jan_priv = load_baseline_spk(year).get("private") if baseline else None
     sr = 9
     _put(ws, sr, "Убойный комплекс п.Тазовский", [0] * 6, "section")
-    ws.cell(sr + 1, 1, 1); ws.cell(sr + 1, 2, "Собственное стадо, в том числе:")
-    for c in range(1, LAST_COL + 1):
-        cell = ws.cell(sr + 1, c)
-        cell.fill = copy(FILL_SUB); cell.border = BORDER
-        cell.font = Font(name="Times New Roman", size=11, bold=True)
-        cell.alignment = Alignment(horizontal="center" if c == 1 else "left")
-    ws.merge_cells(start_row=sr + 1, start_column=2, end_row=sr + 1, end_column=LAST_COL)
-    r, kids = sr + 2, []
+    r, top = sr + 1, []
+    if jan_priv:
+        _separator(ws, r, "С ЯНВАРЯ ПО НОЯБРЬ", first_col=2); r += 1
+        _put(ws, r, "Частный сектор:", jan_priv, "sub", 1); top.append(r); r += 1
+        _separator(ws, r, "С НОЯБРЯ", first_col=2); r += 1
+    hr = r
+    _put(ws, hr, "Собственное стадо, в том числе:", [0] * 6, "sub", None if jan_priv else 1)
+    top.append(hr); r += 1
+    kids = []
     for x in agg["spk"]:
         _put(ws, r, x["name"], x, "row"); kids.append(r); r += 1
-    _fill_section_totals(ws, sr, kids)
+    _fill_section_totals(ws, hr, kids)
+    _fill_section_totals(ws, sr, top)
     _put(ws, r, "Итого:", [0] * 6, "total")
     _fill_section_totals(ws, r, [sr])
     ws.cell(r + 3, 2, "Главный ветеринарный врач"); ws.cell(r + 3, 4, SIGN_NAME)
