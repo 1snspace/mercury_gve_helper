@@ -22,6 +22,7 @@ from . import act_store
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE = os.path.join(ROOT, "templates", "shablon_aktov.xlsx")
+TEMPLATE_ANTIPAUTA = os.path.join(ROOT, "templates", "shablon_aktov_antipauta.xlsx")
 POINT_PLACE = {"tazovsky": "п.Тазовский", "antipauta": "с.Антипаюта", "gyda": "с.Гыда"}
 FIELDS = ("qty_d", "w_d", "w_f")
 
@@ -87,7 +88,11 @@ def k_for(s, point, group):
 
 # ---------------------------------------------------------------- структура шаблона
 def variant_of(point):
-    return "tazovsky" if point == "tazovsky" else "common"
+    if point == "tazovsky":
+        return "tazovsky"
+    if point == "antipauta":
+        return "antipauta"
+    return "common"
 
 
 def row_spec(variant):
@@ -97,7 +102,7 @@ def row_spec(variant):
         spec.append({"name": name, "src": src, "kind": kind, "group": group, "label": label,
                      "unit": unit, "children": children or []})
 
-    common = variant == "common"
+    common = variant in ("common", "antipauta")
     add(N_ALL, 7, "total", children=[N_OVAL, N_FIN, N_PROV, N_UTIL])
     for i, s in enumerate((8, 9, 10, 11)):
         add(f"__plain{i}", s, "plain")
@@ -445,10 +450,10 @@ FOOTNOTE = ("Выделенные значения получены расчёт
             "по результатам фактического взвешивания")
 
 
-def split_sheets(n):
+def split_sheets(n, per=2):
     if n <= 0:
         return [0]
-    return [2] * (n // 2) + ([1] if n % 2 else [])
+    return [per] * (n // per) + ([n % per] if n % per else [])
 
 
 def render(act, mark=True):
