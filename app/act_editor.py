@@ -35,6 +35,7 @@ EDIBLE = ["Язык", "Сердце", "Печень", "Почки"]
 EDIBLE_COMMON = EDIBLE + ["Сердечный клапан", "Калтык"]
 NONFOOD = ["Язык финноз", "Сердце финноз", "Печень финноз", "Почки финноз"]
 
+ANTIPAUTA_FREEZE_PCT = 3.0  # Антипаюта: головы, копыта, биоотходы — выморозка от парного веса, %
 DEFAULTS = {
     "mode": "offset", "camus_per_head": 4, "round_digits": 1, "k_default": 2.5,
     "offset": {"head": [6, 5], "skin": [8, 7], "hooves_minus": 2, "waste_minus": 5},
@@ -390,6 +391,23 @@ def suggest(act):
 
         def dressed_and_frozen(row, group):
             qty = cur(row, "qty_d")
+            if point == "antipauta" and group in ("head", "hooves", "waste"):
+                if not cur(row, "w_d"):
+                    if group == "head":
+                        if qty:
+                            pn = s["offset"]["head"][0]
+                            put(row, "w_d", qty * pn, f"{pn:g} кг на штуку")
+                    else:
+                        total = by_norm(group)
+                        if total:
+                            put(row, "w_d", total, "норма на взрослого и телёнка")
+                        else:
+                            notes.append(f"{name}: «{row}» не рассчитано: норма на голову не задана в Правилах")
+                if cur(row, "w_d") and not cur(row, "w_f"):
+                    k = _f((s["k"].get(point) or {}).get(group))
+                    k = ANTIPAUTA_FREEZE_PCT if k is None else k
+                    put(row, "w_f", cur(row, "w_d") * (1 - k / 100), f"парной × (1 − {k:g}%)")
+                return
             if s["mode"] == "offset" and group in ("head", "skin"):
                 pn, fn = s["offset"][group]
                 if qty:
