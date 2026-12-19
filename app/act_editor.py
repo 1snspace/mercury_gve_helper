@@ -21,8 +21,10 @@ from .act_parser import parse_act, TOTAL, TOL, _short_name
 from . import act_store
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEMPLATE = os.path.join(ROOT, "templates", "shablon_aktov.xlsx")
-TEMPLATE_ANTIPAUTA = os.path.join(ROOT, "templates", "shablon_aktov_antipauta.xlsx")
+TEMPLATE_ANTIPAUTA = os.path.join(ROOT, "templates", "shablon_aktov_antipauta.xlsx")   # Антипаюта, Гыда
+TEMPLATE_TAZOVSKY = os.path.join(ROOT, "templates", "shablon_aktov_tazovsky.xlsx")     # без обрези, клапана и калтыка
+TEMPLATE_GYDA = os.path.join(ROOT, "templates", "shablon_aktov_gyda.xlsx")
+TEMPLATES = {"antipauta": TEMPLATE_ANTIPAUTA, "tazovsky": TEMPLATE_TAZOVSKY, "gyda": TEMPLATE_GYDA}
 POINT_PLACE = {"tazovsky": "п.Тазовский", "antipauta": "с.Антипаюта", "gyda": "с.Гыда"}
 FIELDS = ("qty_d", "w_d", "w_f")
 
@@ -35,14 +37,15 @@ EDIBLE = ["Язык", "Сердце", "Печень", "Почки"]
 EDIBLE_COMMON = EDIBLE + ["Сердечный клапан", "Калтык"]
 NONFOOD = ["Язык финноз", "Сердце финноз", "Печень финноз", "Почки финноз"]
 
-ANTIPAUTA_FREEZE_PCT = 3.0  # Антипаюта: головы, копыта, биоотходы — выморозка от парного веса, %
-ANTIPAUTA_PER = {"head": 5.2, "skin": 7.5, "ovod": 7.8, "hooves": 0.23, "waste": 10.2}
+OTHER_ROWS = ("head", "skin", "ovod", "hooves", "waste")   # прочая продукция: головы, шкуры, овод, копыта, биоотходы
+_ANTI = {r: {"adult": w, "calf": None, "pct": 3.0} for r, w in zip(OTHER_ROWS, (5.2, 7.5, 7.8, 0.23, 10.2))}
+_TAZ = {r: {"adult": w, "calf": None, "pct": 2.5} for r, w in zip(OTHER_ROWS, (5.2, 7.8, 7.8, 0.5, 12.6))}
 DEFAULTS = {
-    "mode": "offset", "camus_per_head": 4, "round_digits": 1, "k_default": 2.5,
-    "offset": {"head": [6, 5], "skin": [8, 7], "hooves_minus": 2, "waste_minus": 5},
-    "k": {},
-    "norms": {"head": {"adult": 6, "calf": 6}, "skin": {"adult": 8, "calf": 8},
-              "hooves": {"adult": None, "calf": None}, "waste": {"adult": None, "calf": None}},
+    "camus_per_head": 4, "round_digits": 1, "k_default": 2.5, "owner_max": 15, "owner_high": 10, "tolerance": None,
+    # выморозка мяса и субпродуктов по итогу дня, %
+    "k": {"antipauta": {"meat": 3, "sub": 3}, "tazovsky": {"meat": 4, "sub": 4}, "gyda": {"meat": 4, "sub": 4}},
+    # прочая продукция: парной вес на единицу (взрослый / телёнок) и выморозка от парного, %
+    "other": {"antipauta": copy.deepcopy(_ANTI), "tazovsky": copy.deepcopy(_TAZ), "gyda": copy.deepcopy(_TAZ)},
 }
 
 
@@ -56,45 +59,39 @@ def _f(x, default=None):
 
 
 def settings():
+    """Все расчётные настройки берутся из rules.json (раздел act_editor); пустое поле = значение по умолчанию."""
     s = copy.deepcopy(DEFAULTS)
     cfg = get("act_editor", {}) or {}
-    s["mode"] = cfg.get("mode") if cfg.get("mode") in ("offset", "percent") else s["mode"]
-    for key in ("camus_per_head", "round_digits", "k_default"):
+    for key in ("camus_per_head", "round_digits", "k_default", "owner_max", "owner_high", "tolerance"):
         s[key] = _f(cfg.get(key), s[key])
-    for key in ("head", "skin"):
-        pair = (cfg.get("offset") or {}).get(key)
-        if isinstance(pair, list) and len(pair) == 2 and all(_f(v) is not None for v in pair):
-            s["offset"][key] = [_f(pair[0]), _f(pair[1])]
-        else:
-            for i, sub in enumerate(("p", "f")):
-                v = _f((cfg.get("offset") or {}).get(f"{key}_{sub}"))
+    for point, groups in (cfg.get("k") or {}).items():
+        for g in ("meat", "sub"):
+            v = _f((groups or {}).get(g))
+            if v is not None:
+                s["k"].setdefault(point, {})[g] = v
+    for point, rows in (cfg.get("other") or {}).items():
+        for r in OTHER_ROWS:
+            for fld in ("adult", "calf", "pct"):
+                v = _f(((rows or {}).get(r) or {}).get(fld))
                 if v is not None:
-                    s["offset"][key][i] = v
-    for key in ("hooves_minus", "waste_minus"):
-        v = _f((cfg.get("offset") or {}).get(key))
-        if v is not None:
-            s["offset"][key] = v
-    for key in ("head", "skin", "hooves", "waste"):
-        for who in ("adult", "calf"):
-            if key in (cfg.get("norms") or {}) and who in cfg["norms"][key]:
-                s["norms"][key][who] = _f(cfg["norms"][key][who])
-    s["k"] = cfg.get("k") or {}
+                    s["other"].setdefault(point, {}).setdefault(r, {})[fld] = v
+    if s["tolerance"] is None:
+        s["tolerance"] = _f(get("freeze_tolerance"), 1.0)
     s["round_digits"] = int(s["round_digits"])
     return s
 
 
 def k_for(s, point, group):
+    """Норма выморозки мяса/субпродуктов по итогу дня, %."""
     v = _f(((s["k"].get(point) or {}).get(group)))
     return v if v is not None else s["k_default"]
 
 
 # ---------------------------------------------------------------- структура шаблона
 def variant_of(point):
-    if point == "tazovsky":
-        return "tazovsky"
-    if point == "antipauta":
-        return "antipauta"
-    return "common"
+    """Единая раскладка для всех убойников; у Тазовского в шаблоне нет обрези, сердечного клапана и калтыка."""
+    return point if point in ("tazovsky", "gyda") else "antipauta"
+
 
 def antipauta_spec():
     spec = []
@@ -128,41 +125,23 @@ def antipauta_spec():
     add(N_WASTE, 37, "leaf", "waste")
     return spec
 
+TAZOVSKY_SKIP = ("Мясо обрезь", "Сердечный клапан", "Калтык")
+
+
 def row_spec(variant):
-    if variant == "antipauta":
-        return antipauta_spec()
-    spec = []
-
-    def add(name, src, kind, group=None, label=None, unit=None, children=None):
-        spec.append({"name": name, "src": src, "kind": kind, "group": group, "label": label,
-                     "unit": unit, "children": children or []})
-
-    common = variant in ("common", "antipauta")
-    add(N_ALL, 7, "total", children=[N_OVAL, N_FIN, N_PROV, N_UTIL])
-    for i, s in enumerate((8, 9, 10, 11)):
-        add(f"__plain{i}", s, "plain")
-    add(N_OVAL, 12, "sum", children=[N_ADULT, N_CALF])
-    for n, s in ((N_ADULT, 13), (N_CALF, 14), (N_FIN, 15), (N_PROV, 16), (N_UTIL, 17)):
-        add(n, s, "leaf", "meat")
-    if common:
-        add("Мясо обрезь", 19, "leaf", "meat", label="Мясо обрезь", unit="Кг")
-    edible = EDIBLE_COMMON if common else EDIBLE
-    add("__sub", 18, "sum", children=edible)
-    styles = {"Язык": 19, "Сердце": 20, "Печень": 21, "Почки": 22, "Сердечный клапан": 22, "Калтык": 22}
-    for n in edible:
-        add(n, styles[n], "leaf", "sub", label=n if n in ("Сердечный клапан", "Калтык") else None,
-            unit="Кг" if n in ("Сердечный клапан", "Калтык") else None)
-    add("__nonfood", 23, "sum", children=NONFOOD)
-    for n, s in zip(NONFOOD, (24, 25, 26, 26)):
-        add(n, s, "leaf", "sub", label=n, unit="Кг")
-    add("__other", 28, "sum", children=[N_HEAD, N_SKIN, N_OVOD, N_HOOF, N_WASTE])
-    add(N_HEAD, 29, "leaf", "head")
-    add(N_SKIN, 30, "leaf", "skin")
-    add(N_OVOD, 31, "leaf", "skin")
-    add(N_CAMUS, 32, "count", "camus")
-    add(N_HOOF, 33, "leaf", "hooves")
-    add(N_WASTE, 34, "leaf", "waste")
-    return spec
+    spec = antipauta_spec()
+    if variant != "tazovsky":
+        return spec
+    gone = sorted(sp["src"] for sp in spec if sp["name"] in TAZOVSKY_SKIP)
+    out = []
+    for sp in spec:
+        if sp["name"] in TAZOVSKY_SKIP:
+            continue
+        sp = dict(sp)
+        sp["src"] = sp["src"] - sum(1 for g in gone if g < sp["src"])
+        sp["children"] = [c for c in sp["children"] if c not in TAZOVSKY_SKIP]
+        out.append(sp)
+    return out
 
 
 def data_rows(variant):
@@ -239,16 +218,10 @@ def _is_int(v):
 # ---------------------------------------------------------------- проверка
 def validate(act):
     s = settings()
-    fp = get("freeze_percent", 2.5)
-    if isinstance(fp, dict):
-        fp = fp.get("percent", fp.get("max", 2.5))
-    p = _f(fp, 2.5)
-    tol = _f(get("freeze_tolerance"), 1.0)
-    lo, hi = p - tol, p + tol
+    tol = s["tolerance"]
     camus_per = s["camus_per_head"]
     issues = []
     spec = data_rows(variant_of(act["point"]))
-    anti = variant_of(act["point"]) == "antipauta"
 
     def add(i, row, field, level, code, msg):
         issues.append({"owner": i, "row": row, "field": field, "level": level, "code": code, "message": msg})
@@ -275,17 +248,13 @@ def validate(act):
                     f"{name}, «{n}»: замороженный вес {wf:g} больше парного {wd:g}")
             elif wd and wd > 0 and wf and wf > 0 and grp in ("meat", "sub"):
                 pct = (wd - wf) / wd * 100
-                if anti:
-                    if pct > 15:
-                        add(i, n, "w_f", "error", "freeze_owner_max",
-                            f"{name}, «{n}»: выморозка {pct:.2f}% больше 15%")
-                    elif pct > 10:
-                        add(i, n, "w_f", "warn", "freeze_owner_high",
-                            f"{name}, «{n}»: выморозка {pct:.2f}% больше 10%")
-                elif pct < lo or pct > hi:
-                    add(i, n, "w_f", "error", "freeze_range",
-                        f"{name}, «{n}»: выморозка {pct:.2f}%, норма {p:g}% ± {tol:g} п.п.")
-            if wd and (wf is None or wf == 0) and not (anti and grp in ("meat", "sub")):
+                if pct > s["owner_max"]:
+                    add(i, n, "w_f", "error", "freeze_owner_max",
+                        f"{name}, «{n}»: выморозка {pct:.2f}% больше {s['owner_max']:g}%")
+                elif pct > s["owner_high"]:
+                    add(i, n, "w_f", "warn", "freeze_owner_high",
+                        f"{name}, «{n}»: выморозка {pct:.2f}% больше {s['owner_high']:g}%")
+            if wd and (wf is None or wf == 0) and grp not in ("meat", "sub"):
                 add(i, n, "w_f", "warn", "no_frozen", f"{name}, «{n}»: нет замороженного веса")
             if wf and (wd is None or wd == 0):
                 add(i, n, "w_d", "warn", "no_dressed", f"{name}, «{n}»: нет парного веса")
@@ -316,27 +285,28 @@ def validate(act):
         sq = _sum([(rows.get(N_SKIN) or {}).get("qty_d"), (rows.get(N_OVOD) or {}).get("qty_d")])
         if h and sq and abs(sq - h) > 0.5:
             add(i, N_SKIN, "qty_d", "warn", "skins_count", f"{name}: шкур {sq:g}, туш {h:g}")
-    if anti:
-        totals = act.get("totals_f") or {}
-        for sp in spec:
-            if sp["group"] not in ("meat", "sub"):
-                continue
-            n = sp["name"]
-            wd = sum(((o["rows"].get(n) or {}).get("w_d") or 0) for o in act["owners"])
-            if wd <= 0:
-                continue
-            tf = _f(totals.get(n))
-            if not tf:
+    totals = act.get("totals_f") or {}
+    for sp in spec:
+        if sp["group"] not in ("meat", "sub"):
+            continue
+        n = sp["name"]
+        wd = sum(((o["rows"].get(n) or {}).get("w_d") or 0) for o in act["owners"])
+        if wd <= 0:
+            continue
+        tf = _f(totals.get(n))
+        if not tf:
+            if any(((o["rows"].get(n) or {}).get("w_d") or 0) > 0 and not ((o["rows"].get(n) or {}).get("w_f") or 0)
+                   for o in act["owners"]):
                 add("T", n, "w_f", "warn", "no_total_f", f"«{n}»: не указан общий замороженный вес за день")
-            elif tf > wd:
-                add("T", n, "w_f", "error", "total_gt_dressed",
-                    f"«{n}»: общий замороженный вес {tf:g} больше парного {wd:g}")
-            else:
-                pct = (wd - tf) / wd * 100
-                kc = k_for(s, "antipauta", sp["group"])
-                if pct < kc - tol or pct > kc + tol:
-                    add("T", n, "w_f", "error", "total_freeze_range",
-                        f"«{n}»: выморозка за день {pct:.2f}%, норма {kc:g}% ± {tol:g} п.п.")
+        elif tf > wd:
+            add("T", n, "w_f", "error", "total_gt_dressed",
+                f"«{n}»: общий замороженный вес {tf:g} больше парного {wd:g}")
+        else:
+            pct = (wd - tf) / wd * 100
+            kc = k_for(s, act["point"], sp["group"])
+            if pct < kc - tol or pct > kc + tol:
+                add("T", n, "w_f", "error", "total_freeze_range",
+                    f"«{n}»: выморозка за день {pct:.2f}%, норма {kc:g}% ± {tol:g} п.п.")
     return issues
 
 
@@ -397,11 +367,6 @@ def suggest(act):
                                     "reason": "отрицательное значение убрано"})
                     v[f] = None
         H = heads(rows)
-        for sp in data_rows(variant_of(point)):
-            if (sp["group"] in ("meat", "sub") and variant_of(point) != "antipauta"
-                    and cur(sp["name"], "w_d") and not cur(sp["name"], "w_f")):
-                k = k_for(s, point, sp["group"])
-                put(sp["name"], "w_f", cur(sp["name"], "w_d") * (1 - k / 100), f"парной × (1 − {k:g}%)")
         if not H:
             notes.append(f"{name}: нет количества туш, прочая продукция не рассчитана")
             continue
@@ -415,76 +380,45 @@ def suggest(act):
         ovod = cur(N_OVOD, "qty_d") or 0
         put(N_SKIN, "qty_d", H - ovod, "головы минус шкуры с оводом")
 
-        def by_norm(group):
-            a, c = s["norms"][group]["adult"], s["norms"][group]["calf"]
-            if a is None or c is None:
+        norms = s["other"].get(point) or {}
+        row_key = {N_HEAD: "head", N_SKIN: "skin", N_OVOD: "ovod", N_HOOF: "hooves", N_WASTE: "waste"}
+
+        def unit_weights(key):
+            n = norms.get(key) or {}
+            a = n.get("adult")
+            if a is None:
                 return None
-            return adults * a + calves * c
+            c = n.get("calf")
+            return a, (a if c is None else c)
 
-        def dressed_and_frozen(row, group):
-            qty = cur(row, "qty_d")
-            if point == "antipauta" and group in ("head", "skin", "hooves", "waste"):
-                heads = cur(N_ALL, "qty_d") or 0
-                wd = None
-                if row == N_HEAD and heads:
-                    wd = heads * 5.2
-                elif row == N_SKIN:
-                    ovod = cur(N_OVOD, "qty_d")
-                    q = qty if qty is not None else (heads - ovod if (ovod is not None and heads) else None)
-                    if q:
-                        wd = q * 7.5
-                elif row == N_OVOD:
-                    q = qty if qty is not None else (heads - (cur(N_SKIN, "qty_d") or 0) if heads else None)
-                    if q:
-                        wd = q * 7.8
-                elif row == N_HOOF:
-                    camus = cur(N_CAMUS, "qty_d") or (heads * s["camus_per_head"] if heads else 0)
-                    if camus:
-                        wd = camus * 0.23
-                elif row == N_WASTE and heads:
-                    wd = heads * 10.2
-                if wd and not cur(row, "w_d"):
-                    put(row, "w_d", wd, "по норме Антипаюты")
-                if cur(row, "w_d") and not cur(row, "w_f"):
-                    put(row, "w_f", cur(row, "w_d") * (1 - ANTIPAUTA_FREEZE_PCT / 100), "минус 3% от парного")
+        def dressed_and_frozen(row):
+            key = row_key[row]
+            w = unit_weights(key)
+            if w is None:
+                if not cur(row, "w_d"):
+                    notes.append(f"{name}: «{row}» не рассчитано: в Правилах не задан вес на единицу")
                 return
-            if s["mode"] == "offset" and group in ("head", "skin"):
-                pn, fn = s["offset"][group]
-                if qty:
-                    put(row, "w_d", qty * pn, f"{pn:g} кг на штуку")
-                    if cur(row, "w_d") and not cur(row, "w_f"):
-                        fz = qty * fn
-                        if fz >= cur(row, "w_d"):
-                            fz = cur(row, "w_d") * (1 - k_for(s, point, group) / 100)
-                        put(row, "w_f", fz, f"{fn:g} кг на штуку")
-                return
-            if group in ("head", "skin") and qty:
-                a, c = s["norms"][group]["adult"], s["norms"][group]["calf"]
-                if a is not None and c is not None:
-                    avg = (adults * a + calves * c) / H
-                    put(row, "w_d", qty * avg, "норма на взрослого и телёнка")
-            if group in ("hooves", "waste") and not cur(row, "w_d"):
-                total = by_norm(group)
-                if total:
-                    put(row, "w_d", total, "норма на взрослого и телёнка")
-                else:
-                    notes.append(f"{name}: «{row}» не рассчитано: норма на голову не задана в Правилах")
-            if cur(row, "w_d") and not cur(row, "w_f"):
-                if s["mode"] == "offset" and group in ("hooves", "waste"):
-                    minus = s["offset"]["hooves_minus" if group == "hooves" else "waste_minus"]
-                    fz = cur(row, "w_d") - minus
-                    if fz <= 0:
-                        fz = cur(row, "w_d") * (1 - k_for(s, point, group) / 100)
-                    put(row, "w_f", fz, f"парной − {minus:g} кг")
-                else:
-                    k = k_for(s, point, group)
-                    put(row, "w_f", cur(row, "w_d") * (1 - k / 100), f"парной × (1 − {k:g}%)")
+            a, c = w
+            avg = (adults * a + calves * c) / H           # средний вес на тушу с учётом телят
+            wd = None
+            if row == N_HEAD:
+                wd = adults * a + calves * c
+            elif row in (N_SKIN, N_OVOD):
+                qty = cur(row, "qty_d")
+                wd = qty * avg if qty else None
+            elif row == N_HOOF:
+                camus = cur(N_CAMUS, "qty_d")
+                wd = camus * avg if camus else None
+            elif row == N_WASTE:
+                wd = adults * a + calves * c
+            if wd and not cur(row, "w_d"):
+                put(row, "w_d", wd, "по Правилам: вес на единицу")
+            pct = (norms.get(key) or {}).get("pct")
+            if pct is not None and cur(row, "w_d") and not cur(row, "w_f"):
+                put(row, "w_f", cur(row, "w_d") * (1 - pct / 100), f"парной × (1 − {pct:g}%)")
 
-        dressed_and_frozen(N_HEAD, "head")
-        dressed_and_frozen(N_SKIN, "skin")
-        dressed_and_frozen(N_OVOD, "skin")
-        dressed_and_frozen(N_HOOF, "hooves")
-        dressed_and_frozen(N_WASTE, "waste")
+        for r in (N_HEAD, N_SKIN, N_OVOD, N_HOOF, N_WASTE):
+            dressed_and_frozen(r)
     return {"changes": changes, "notes": notes}
 
 def spread(total, weights, nd=2):
@@ -505,12 +439,10 @@ def spread(total, weights, nd=2):
 
 
 def apply_totals(act):
-    """Антипаюта: общий замороженный вес за день (колонка ИТОГО) раскладывается по убойщикам
+    """Общий замороженный вес за день (колонка ИТОГО) раскладывается по убойщикам
     пропорционально их парному весу. Возвращает True, если что-то изменилось."""
-    if variant_of(act["point"]) != "antipauta":
-        return False
     changed = False
-    for sp in data_rows("antipauta"):
+    for sp in data_rows(variant_of(act["point"])):
         if sp["group"] not in ("meat", "sub"):
             continue
         name = sp["name"]
@@ -606,7 +538,7 @@ def split_sheets(n, per=2):
 def render(act, mark=True):
     variant = variant_of(act["point"])
     spec = row_spec(variant)
-    path = TEMPLATE_ANTIPAUTA if variant == "antipauta" else TEMPLATE
+    path = TEMPLATES[variant]
     wb = openpyxl.load_workbook(path)
     src = wb.active
     for extra in wb.worksheets[1:]:
@@ -621,7 +553,7 @@ def render(act, mark=True):
     has_marks = mark and any(v in ("calc", "manual") for v in act["status"].values())
     owner_base = [sum(sizes[:i]) for i in range(len(sizes))]
     dt = datetime.date.fromisoformat(act["date"])
-    ncols = 41 if variant == "antipauta" else 29
+    ncols = 41
 
     def terms(rn, which, cur_idx, last):
         out = []
@@ -638,7 +570,7 @@ def render(act, mark=True):
         ws = wb.copy_worksheet(src)
         ws.title = names[si]
         for rng in list(ws.merged_cells.ranges):
-            if rng.min_row >= (38 if variant == "antipauta" else 36):
+            if rng.min_row >= (36 if variant == "tazovsky" else 38):
                 ws.unmerge_cells(str(rng))
         for r in range(7, 80):
             for c in range(1, ncols + 1):
@@ -646,11 +578,10 @@ def render(act, mark=True):
                 cell.value = None
                 cell._style = copy.copy(src.cell(100, c)._style)
             ws.row_dimensions[r].height = None
-        ws["B1"] = 'ООО "Тазовские олени"' if variant == "common" else src["B1"].value
+        ws["B1"] = src["B1"].value
         ws["B2"] = POINT_PLACE.get(act["point"], "")
         ws["B3"] = f"Сводный акт приема передачи продукции на склад № {act.get('number') or ''}".rstrip()
-        slots = 8 if variant == "antipauta" else 4
-        tcol = 28 if variant == "antipauta" else 16
+        slots, tcol = 8, 28
         for j in range(slots):
             ws.cell(4, 4 + 3 * j).value = (owners[owner_base[si] + j]["name"] if j < k else None)
             if j >= k:
@@ -673,7 +604,7 @@ def render(act, mark=True):
                 label = src.cell(7, 2).value
             ws.cell(r, 2).value = label
             ws.cell(r, 3).value = unit
-            ws.cell(r, 35 if variant == "antipauta" else 23).value = label
+            ws.cell(r, 35).value = label
             if kind == "plain":
                 continue
             child_rows = [rowno[c] for c in sp["children"]]
@@ -700,49 +631,29 @@ def render(act, mark=True):
                         if mark and st in FILL:
                             cell.fill = FILL[st]
             if kind in ("total", "sum"):
-                cols = (28, 29, 30) if variant == "antipauta" else (16, 17, 18, 19)
-                for col in cols:
-                    skip = (28,) if variant == "antipauta" else (16, 18)
-                    if sp["name"] == "__other" and col in skip:
-                        continue
-                    if col == 18 and variant != "antipauta" and sp["name"] not in (N_ALL, N_OVAL):
+                for col in (28, 29, 30):
+                    if sp["name"] == "__other" and col == 28:
                         continue
                     if not child_rows:
                         continue
                     ws.cell(r, col).value = "=" + "+".join(f"{CL(col)}{cr}" for cr in child_rows)
             else:
-                pairs = ((28, 0), (29, 1), (30, 2)) if variant == "antipauta" else ((16, 0), (17, 1), (19, 2))
-                for col, which in pairs:
+                for col, which in ((28, 0), (29, 1), (30, 2)):
                     if kind == "count" and which > 0:
                         continue
                     t = terms(r, which, si, last)
                     ws.cell(r, col).value = "=" + "+".join(t) if t else 0
-                if variant != "antipauta" and sp["group"] in ("meat", "head", "skin", "camus") and sp["name"] != "Мясо обрезь":
-                    ws.cell(r, 18).value = f"=P{r}"
-            if variant == "antipauta":
-                ws.cell(r, 28).number_format = "0"
-                for col in (29, 30, 32, 33, 34):
-                    ws.cell(r, col).number_format = "0.00"
-                if ws.cell(r, 30).value is not None:
-                    ws.cell(r, 32).value = f"=AD{r}"
-                    ws.cell(r, 33).value = f"=AC{r}-AD{r}"
-                    ws.cell(r, 34).value = f"=IFERROR(AG{r}/AC{r}*100,0)"
-            else:
-                for col in (16, 18):
-                    ws.cell(r, col).number_format = "0"
-                for col in (17, 19, 20, 21, 22):
-                    ws.cell(r, col).number_format = "0.00"
-                if ws.cell(r, 19).value is not None:
-                    ws.cell(r, 20).value = f"=S{r}"
-                    ws.cell(r, 21).value = f"=Q{r}-S{r}"
-                    if kind == "leaf":
-                        tw = terms(r, 1, si, last)
-                        if tw:
-                            ws.cell(r, 22).value = f"=IFERROR(U{r}/(" + "+".join(f"({t}>0)" for t in tw) + "),0)"
+            ws.cell(r, 28).number_format = "0"
+            for col in (29, 30, 32, 33, 34):
+                ws.cell(r, col).number_format = "0.00"
+            if ws.cell(r, 30).value is not None:
+                ws.cell(r, 32).value = f"=AD{r}"
+                ws.cell(r, 33).value = f"=AC{r}-AD{r}"
+                ws.cell(r, 34).value = f"=IFERROR(AG{r}/AC{r}*100,0)"
         foot = body_end + 2
         if has_marks and last:
             ws.cell(body_end + 1, 2).value = FOOTNOTE
-        fs = 39 if variant == "antipauta" else 36
+        fs = 36 if variant == "tazovsky" else 39
         for off in range(0, 5):
             for c in range(1, ncols + 1):
                 ws.cell(foot + off, c)._style = copy.copy(src.cell(fs + off, c)._style)

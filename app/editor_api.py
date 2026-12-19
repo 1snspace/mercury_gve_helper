@@ -15,7 +15,6 @@ router = APIRouter()
 
 
 def _pack(draft_id, act):
-    s = ae.settings()
     return {"id": draft_id,
             "act": {"point": act["point"], "point_name": act_store.POINT_NAMES.get(act["point"], act["point"]),
                     "date": act["date"], "number": act.get("number", ""), "filename": act.get("filename", ""),
@@ -23,7 +22,7 @@ def _pack(draft_id, act):
                                for o in act["owners"]],
                     "status": act["status"], "notes": act.get("notes", []), "can_undo": bool(act.get("snapshot"))},
             "sheets": act_view.sheet_views(act),
-            "issues": ae.validate(act), "mode": s["mode"]}
+            "issues": ae.validate(act)}
 
 
 def _load(draft_id):
@@ -70,8 +69,6 @@ async def api_cell(draft_id: int, request: Request):
     if b.get("field") not in ae.FIELDS:
         return JSONResponse({"error": "Неверная ячейка"}, status_code=400)
     if b.get("owner") == "T":
-        if ae.variant_of(act["point"]) != "antipauta":
-            return JSONResponse({"error": "Общий замороженный вес есть только у Антипаюты"}, status_code=400)
         ae.set_total_f(act, b["row"], b.get("value"))
     else:
         if not (0 <= int(b["owner"]) < len(act["owners"])):
@@ -219,7 +216,7 @@ function edRender(msg){
   <button class="sec" onclick="edDownload()">Скачать по шаблону</button>
   <button class="primary" onclick="edFinish()">Закончить оценку и отправить в базу</button></div>
   <div id="edNote">${msg||''}</div>${notes}
-  <div><span class="eder">Красных: ${cnt.error||0}</span> · <span class="edwa">жёлтых: ${cnt.warn||0}</span> · <small>Расчёт: ${d.mode==='offset'?'нормы на штуку':'процент выморозки'}; настраивается во вкладке «Правила»</small></div>
+  <div><span class="eder">Красных: ${cnt.error||0}</span> · <span class="edwa">жёлтых: ${cnt.warn||0}</span> · <small>Нормы расчёта настраиваются во вкладке «Правила»</small></div>
   <details ${d.issues.length&&d.issues.length<=15?'open':''}><summary>Список замечаний (${d.issues.length})</summary>${list||'<small>Замечаний нет</small>'}</details>${types}
   <div class="row" style="align-items:center">${tabs}<label style="flex-direction:row;align-items:center;gap:6px">Масштаб <select onchange="ED.zoom=+this.value;edRender()">${[0.5,0.6,0.7,0.8,0.9,1].map(z=>`<option value="${z}" ${z===ED.zoom?'selected':''}>${Math.round(z*100)}%</option>`).join('')}</select></label>
   <span class="edleg"><span style="background:#fecaca">ошибка</span><span style="background:#fde68a">замечание</span><span style="background:#fff2cc">расчёт</span><span style="background:#fce4d6">вручную</span></span></div></div>
@@ -260,29 +257,35 @@ async function edFinish(){
  if(r.error){document.getElementById('edNote').innerHTML='<span class="err">'+esc(r.error)+'</span>';return}
  ED.id=null;document.getElementById('edWork').innerHTML='<div class="card ok">Акт отправлен в базу. Он появился на вкладке своего убойника.</div>';edLoadList();
 }
-/* ---- правила расчёта недостающих весов ---- */
-const ED_DEF={mode:'offset',camus_per_head:4,round_digits:1,k_default:2.5,offset:{head_p:6,head_f:5,skin_p:8,skin_f:7,hooves_minus:2,waste_minus:5},k:{},norms:{head:{adult:6,calf:6},skin:{adult:8,calf:8},hooves:{adult:'',calf:''},waste:{adult:'',calf:''}}};
+/* ---- правила расчёта: все настройки редактора актов ---- */
+const ED_PTS=[['antipauta','Антипаюта'],['tazovsky','Тазовский'],['gyda','Гыда']];
+const ED_ROWS=[['head','Головы','кг на тушу'],['skin','Шкуры, овал','кг на шкуру'],['ovod','Шкуры, подкожный овод','кг на шкуру'],['hooves','Копыта','кг на камус'],['waste','Биоотходы, кишки','кг на тушу']];
+const ED_DEF=(()=>{
+ const w={antipauta:[5.2,7.5,7.8,0.23,10.2],tazovsky:[5.2,7.8,7.8,0.5,12.6],gyda:[5.2,7.8,7.8,0.5,12.6]},p={antipauta:3,tazovsky:2.5,gyda:2.5},o={};
+ ED_PTS.forEach(([pt])=>{o[pt]={};ED_ROWS.forEach(([k],i)=>{o[pt][k]={adult:w[pt][i],calf:'',pct:p[pt]}})});
+ return {camus_per_head:4,round_digits:1,k_default:2.5,owner_max:15,owner_high:10,tolerance:'',k:{antipauta:{meat:3,sub:3},tazovsky:{meat:4,sub:4},gyda:{meat:4,sub:4}},other:o};
+})();
 function edEnsure(){
  const fill=(t,s)=>{for(const k in s){if(typeof s[k]==='object'&&s[k]!==null){if(typeof t[k]!=='object'||t[k]===null)t[k]={};fill(t[k],s[k])}else if(t[k]===undefined)t[k]=s[k]}};
- if(!R.act_editor)R.act_editor={};fill(R.act_editor,ED_DEF);
+ if(!R.act_editor)R.act_editor={};
+ const A=R.act_editor;
+ ['mode','offset','norms'].forEach(k=>{delete A[k]});
+ ED_PTS.forEach(([p])=>{if(A.k&&A.k[p])['head','skin','hooves','waste'].forEach(g=>{delete A.k[p][g]})});
+ fill(A,ED_DEF);
 }
-function edT(label,path,w){const v=getp(R,path);return `<label style="min-width:${w||120}px">${label}<input data-path="${path}" data-type="text" value="${esc(v==null?'':v)}"></label>`}
+function edT(label,path,w,ph){const v=getp(R,path);return `<label style="min-width:${w||120}px">${label}<input data-path="${path}" data-type="text" placeholder="${ph==null?'':ph}" value="${esc(v==null?'':v)}"></label>`}
+function edCell(path,ph){const v=getp(R,path);return `<td><input data-path="${path}" data-type="text" placeholder="${ph}" value="${esc(v==null?'':v)}"></td>`}
 function edRulesCard(){
  edEnsure();
- const groups=[['meat','Мясо'],['sub','Субпродукты'],['head','Головы'],['skin','Шкуры'],['hooves','Копыта'],['waste','Биоотходы']],pts=[['antipauta','Антипаюта'],['tazovsky','Тазовский'],['gyda','Гыда']];
- const kRows=groups.map(([g,n])=>`<tr><td>${n}</td>${pts.map(([p])=>`<td><input data-path="act_editor.k.${p}.${g}" data-type="text" placeholder="${R.act_editor.k_default}" value="${esc(getp(R,'act_editor.k.'+p+'.'+g)||'')}"></td>`).join('')}</tr>`).join('');
- const nRows=[['head','Головы, кг парной'],['skin','Шкуры, кг парной'],['hooves','Копыта, кг парной'],['waste','Биоотходы, кг парной']].map(([g,n])=>`<tr><td>${n}</td><td><input data-path="act_editor.norms.${g}.adult" data-type="text" value="${esc(getp(R,'act_editor.norms.'+g+'.adult')||'')}"></td><td><input data-path="act_editor.norms.${g}.calf" data-type="text" value="${esc(getp(R,'act_editor.norms.'+g+'.calf')||'')}"></td></tr>`).join('');
- const mode=getp(R,'act_editor.mode');
+ const kRows=[['meat','Мясо'],['sub','Субпродукты']].map(([g,n])=>`<tr><td>${n}</td>${ED_PTS.map(([p])=>edCell('act_editor.k.'+p+'.'+g,ED_DEF.k[p][g])).join('')}</tr>`).join('');
+ const oTables=ED_PTS.map(([p,pn])=>`<h4>${pn}</h4><table class="dt"><thead><tr><th>Строка</th><th>Парной вес, взрослый</th><th>Парной вес, телёнок (пусто — как у взрослого)</th><th>Выморозка от парного, %</th></tr></thead><tbody>${ED_ROWS.map(([k,n,u])=>`<tr><td>${n}, ${u}</td>${['adult','calf','pct'].map(f=>edCell('act_editor.other.'+p+'.'+k+'.'+f,ED_DEF.other[p][k][f])).join('')}</tr>`).join('')}</tbody></table>`).join('');
  return sec('acted','Расчёт недостающих весов (редактор актов)',tag(true),
-  `<small>Работает только по кнопке «Предложить исправления». Заполняются пустые, нулевые и отрицательные ячейки; положительные значения не трогаются. Мясо и субпродукты считаются всегда по проценту выморозки.</small>
-  <div class="row"><label>Для голов, шкур, копыт и биоотходов<select data-path="act_editor.mode" data-type="text"><option value="offset" ${mode==='offset'?'selected':''}>нормы Антипаюты: вес на штуку</option><option value="percent" ${mode==='percent'?'selected':''}>процент выморозки от парного</option></select></label>
-  ${edT('Камус на голову','act_editor.camus_per_head')}${edT('Знаков после запятой','act_editor.round_digits')}${edT('Процент выморозки по умолчанию','act_editor.k_default',200)}</div>
-  <h4>Нормы Антипаюты (режим «вес на штуку»)</h4>
-  <div class="row">${edT('Голова: парной, кг','act_editor.offset.head_p')}${edT('Голова: заморож., кг','act_editor.offset.head_f')}${edT('Шкура: парной, кг','act_editor.offset.skin_p')}${edT('Шкура: заморож., кг','act_editor.offset.skin_f')}${edT('Копыта: вычесть, кг','act_editor.offset.hooves_minus')}${edT('Биоотходы: вычесть, кг','act_editor.offset.waste_minus')}</div>
-  <h4>Процент выморозки, % (пусто — значение по умолчанию)</h4>
-  <table class="dt"><thead><tr><th></th>${pts.map(([p,n])=>'<th>'+n+'</th>').join('')}</tr></thead><tbody>${kRows}</tbody></table>
-  <h4>Нормы на голову: взрослый и телёнок (пусто — не рассчитывать)</h4>
-  <table class="dt"><thead><tr><th></th><th>взрослый</th><th>телёнок</th></tr></thead><tbody>${nRows}</tbody></table>`);
+  `<small>Работает по кнопке «Предложить исправления»: заполняются пустые, нулевые и отрицательные ячейки, положительные значения не трогаются. Пустое поле — значение по умолчанию (оно видно серым). Формулы внутри Excel-шаблонов в папке templates этими настройками не управляются.</small>
+  <div class="row">${edT('Камус на голову','act_editor.camus_per_head',120,ED_DEF.camus_per_head)}${edT('Знаков после запятой','act_editor.round_digits',120,ED_DEF.round_digits)}${edT('Выморозка по умолчанию, %','act_editor.k_default',160,ED_DEF.k_default)}${edT('Допуск выморозки за день, ± п.п.','act_editor.tolerance',200,'как в freeze_tolerance')}${edT('Выморозка убойщика: ошибка выше, %','act_editor.owner_max',220,ED_DEF.owner_max)}${edT('Выморозка убойщика: замечание выше, %','act_editor.owner_high',240,ED_DEF.owner_high)}</div>
+  <h4>Выморозка мяса и субпродуктов по итогу дня, %</h4>
+  <table class="dt"><thead><tr><th></th>${ED_PTS.map(([p,n])=>'<th>'+n+'</th>').join('')}</tr></thead><tbody>${kRows}</tbody></table>
+  <h4>Прочая продукция: парной вес на единицу и выморозка</h4>
+  <small>Головы и биоотходы считаются на тушу, шкуры на шкуру, копыта на камус. Телёнок учитывается по количеству телят в акте.</small>${oTables}`);
 }
 const _edRF=renderForm;
 renderForm=function(){_edRF();document.getElementById('rulesForm').insertAdjacentHTML('beforeend',edRulesCard())};
