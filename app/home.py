@@ -128,7 +128,10 @@ def sverka_preview(year: int = 0, since: str = "", until: str = ""):
 def sverka_download(year: int = 0, since: str = "", until: str = ""):
     year, rep_date, _ = _year_ctx(year)
     model = recon_report.build_model(recon_report.collect_acts(year, since or None, until or None))
-    data = recon_report.build_xlsx_bytes(model, rep_date, _sverka_period(year, since, until))
+    whole_year = not (since or until)
+    base = apk_report.load_baseline(year) if whole_year else None
+    base_spk = apk_report.load_baseline_spk(year) if whole_year else None
+    data = recon_report.build_xlsx_bytes(model, rep_date, _sverka_period(year, since, until), base, base_spk)
     name = quote(f"otchet-dlia-sverki-s-buhgalterom-{rep_date:%d.%m.%Y}.xlsx")
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})

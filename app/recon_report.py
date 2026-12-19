@@ -226,13 +226,14 @@ def _sheet_by_dates(wb, model, title_date, period):
     return ws, (first_owner_row, last_owner_row)
 
 
-def _sheet_totals(wb, model, rng):
+def _sheet_totals(wb, model, rng, baseline=None, baseline_spk=None):
+    """Итоги: по актам за период (ООО, СПК, всего) и, если период - весь год, итоги с начала года с учётом января."""
     ws = wb.create_sheet("Итоги")
     a, b = rng
     S = "'По датам'!"
-    head = ["Убойник", "Хозяйство", "Актов", "Убойщиков-дней", "Своб. голов", "Своб. кг", "Перераб. голов", "Перераб. кг",
+    head = ["Убойник / раздел", "Хозяйство", "Актов", "Убойщиков-дней", "Своб. голов", "Своб. кг", "Перераб. голов", "Перераб. кг",
             "Итого голов", "Итого кг", "Утиль голов", "Утиль кг", "Из них в отчёте АПК: итого голов", "Из них в отчёте АПК: итого кг"]
-    ws["A1"] = "Итоги по убойникам (для сверки с таблицей бухгалтера)"
+    ws["A1"] = "Итоги (для сверки с таблицей бухгалтера)"
     ws["A1"].font = Font(name=FONT, size=13, bold=True)
     for c, t in enumerate(head, 1):
         cell = ws.cell(3, c, t)
@@ -241,15 +242,51 @@ def _sheet_totals(wb, model, rng):
         cell.border = BORDER
         cell.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
     ws.row_dimensions[3].height = 45
-    cnt = {}
+
+    def fmt(r, bold=False, fill=None):
+        for c in range(1, 15):
+            cell = ws.cell(r, c)
+            cell.border = BORDER
+            cell.font = Font(name=FONT, size=11, bold=bold)
+            if fill:
+                cell.fill = fill
+            if c >= 5:
+                cell.number_format = "#,##0.00" if c in (6, 8, 10, 12, 14) else "#,##0"
+            if c >= 3:
+                cell.alignment = Alignment(horizontal="center")
+
+    def section(r, text):
+        ws.cell(r, 1, text)
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=14)
+        ws.cell(r, 1).font = Font(name=FONT, size=12, bold=True, color="FFFFFF")
+        ws.cell(r, 1).fill = F_DATE
+
+    def totals(r, rows):
+        for c in range(4, 15):
+            ws.cell(r, c, "=" + "+".join(f"{CL(c)}{x}" for x in rows) if rows else 0)
+        ws.cell(r, 9, f"=E{r}+G{r}")
+        ws.cell(r, 10, f"=F{r}+H{r}")
+
+    def values(r, v):
+        fh, fk, ph, pk, uh, uk = (list(v or []) + [0] * 6)[:6]
+        for col, x in zip((5, 6, 7, 8, 11, 12), (fh, fk, ph, pk, uh, uk)):
+            ws.cell(r, col, x)
+        ws.cell(r, 9, f"=E{r}+G{r}")
+        ws.cell(r, 10, f"=F{r}+H{r}")
+        ws.cell(r, 13, f"=I{r}")
+        ws.cell(r, 14, f"=J{r}")
+
+    cnt, acts_by_comp = {}, {COMPANY_OOO: set(), COMPANY_SPK: set()}
     for p, acts in model["acts_by_point"].items():
         for act in acts:
             for comp in {x["company"] for x in act["rows"]}:
                 cnt[(p, comp)] = cnt.get((p, comp), 0) + 1
-    r = 4
-    first = r
-    for p in POINT_ORDER:
-        for comp in (COMPANY_OOO, COMPANY_SPK):
+                acts_by_comp[comp].add(act["id"])
+    section(4, "По актам за выбранный период")
+    r = 5
+    comp_rows = {COMPANY_OOO: [], COMPANY_SPK: []}
+    for comp in (COMPANY_OOO, COMPANY_SPK):
+        for p in POINT_ORDER:
             if (p, comp) not in cnt:
                 continue
             crit = f'{S}$B${a}:$B${b},"{POINT_NAME[p]}",{S}$C${a}:$C${b},"{comp}"'
@@ -263,25 +300,93 @@ def _sheet_totals(wb, model, rng):
             ws.cell(r, 10, f"=F{r}+H{r}")
             for col, src in ((13, "J"), (14, "K")):
                 ws.cell(r, col, f'=SUMIFS({S}${src}${a}:${src}${b},{crit},{S}$N${a}:$N${b},"да")')
+            fmt(r)
+            comp_rows[comp].append(r)
             r += 1
-    ws.cell(r, 1, "ВСЕГО")
-    for c in range(3, 15):
-        ws.cell(r, c, f"=SUM({CL(c)}{first}:{CL(c)}{r - 1})")
-    ws.cell(r, 3, len({a["id"] for acts in model["acts_by_point"].values() for a in acts}))
-    for rr in range(4, r + 1):
-        for c in range(1, 15):
-            cell = ws.cell(rr, c)
-            cell.border = BORDER
-            cell.font = Font(name=FONT, size=11, bold=(rr == r))
-            if rr == r:
-                cell.fill = F_TOT
-            if c >= 5:
-                cell.number_format = "#,##0.00" if c in (6, 8, 10, 12, 14) else "#,##0"
-            if c >= 3:
-                cell.alignment = Alignment(horizontal="center")
-    ws.cell(r + 2, 1, "Акт Тазовского с бригадами и частниками попадает в обе строки (ООО и СПК); в строке «ВСЕГО» каждый акт посчитан один раз.")
-    ws.cell(r + 2, 1).font = Font(name=FONT, size=10, italic=True)
-    for i, w in enumerate((14, 22, 8, 12, 11, 13, 11, 13, 11, 13, 10, 11, 16, 16), 1):
+    tot_row = {}
+    for comp, title in ((COMPANY_OOO, "ИТОГО ООО"), (COMPANY_SPK, "ИТОГО СПК")):
+        ws.cell(r, 1, title)
+        ws.cell(r, 2, comp)
+        ws.cell(r, 3, len(acts_by_comp[comp]))
+        totals(r, comp_rows[comp])
+        fmt(r, True, F_SUB)
+        tot_row[comp] = r
+        r += 1
+    ws.cell(r, 1, "ВСЕГО ООО + СПК")
+    ws.cell(r, 3, len(acts_by_comp[COMPANY_OOO] | acts_by_comp[COMPANY_SPK]))
+    totals(r, [tot_row[COMPANY_OOO], tot_row[COMPANY_SPK]])
+    fmt(r, True, F_TOT)
+    r += 1
+    ws.cell(r, 1, "Акт Тазовского с бригадами и частниками попадает в обе строки (ООО и СПК); в строках «ВСЕГО» каждый акт посчитан один раз.")
+    ws.cell(r, 1).font = Font(name=FONT, size=10, italic=True)
+    r += 2
+
+    if baseline is not None or baseline_spk:
+        section(r, "С начала года: январь-ноябрь (data/apk_baseline.json) + акты за период")
+        r += 1
+        base_rows = []
+        for p in POINT_ORDER:
+            sec = (baseline or {}).get(p)
+            if not sec:
+                continue
+            ws.cell(r, 1, POINT_NAME[p])
+            ws.cell(r, 2, "ООО, январь-ноябрь")
+            values(r, [sum(x) for x in zip(*[(list(sec[k]) + [0] * 6)[:6] for k in ("private", "spok") if k in sec])])
+            fmt(r)
+            base_rows.append(r)
+            r += 1
+        ws.cell(r, 1, "Акты за период")
+        ws.cell(r, 2, "ООО")
+        for c in (5, 6, 7, 8, 11, 12, 13, 14):
+            ws.cell(r, c, f"={CL(c)}{tot_row[COMPANY_OOO]}")
+        ws.cell(r, 9, f"=E{r}+G{r}")
+        ws.cell(r, 10, f"=F{r}+H{r}")
+        fmt(r)
+        act_ooo = r
+        r += 1
+        ws.cell(r, 1, "ООО ЗА ГОД")
+        ws.cell(r, 2, "для сверки с листом «олени год»")
+        totals(r, base_rows + [act_ooo])
+        ws.cell(r, 4).value = None
+        fmt(r, True, F_SUB)
+        year_rows = [r]
+        r += 1
+        jan_spk = (baseline_spk or {}).get("private")
+        spk_parts = []
+        if jan_spk:
+            ws.cell(r, 1, "Тазовский")
+            ws.cell(r, 2, "СПК, январь-ноябрь (частный сектор)")
+            values(r, jan_spk)
+            fmt(r)
+            spk_parts.append(r)
+            r += 1
+        ws.cell(r, 1, "Акты за период")
+        ws.cell(r, 2, "СПК")
+        for c in (5, 6, 7, 8, 11, 12, 13, 14):
+            ws.cell(r, c, f"={CL(c)}{tot_row[COMPANY_SPK]}")
+        ws.cell(r, 9, f"=E{r}+G{r}")
+        ws.cell(r, 10, f"=F{r}+H{r}")
+        fmt(r)
+        spk_parts.append(r)
+        r += 1
+        ws.cell(r, 1, "СПК ЗА ГОД")
+        ws.cell(r, 2, "для сверки с листом «спк год»")
+        totals(r, spk_parts)
+        ws.cell(r, 4).value = None
+        fmt(r, True, F_SUB)
+        year_rows.append(r)
+        r += 1
+        ws.cell(r, 1, "ВСЕГО ЗА ГОД ООО + СПК")
+        totals(r, year_rows)
+        ws.cell(r, 4).value = None
+        fmt(r, True, F_TOT)
+        r += 1
+        ws.cell(r, 1, "Колонки «в отчёте АПК» для января равны итогу: данные января берутся в отчёт АПК целиком.")
+        ws.cell(r, 1).font = Font(name=FONT, size=10, italic=True)
+    else:
+        ws.cell(r, 1, "Итоги с начала года не показаны: выбран период, а не весь год, или нет данных января (data/apk_baseline.json).")
+        ws.cell(r, 1).font = Font(name=FONT, size=10, italic=True)
+    for i, w in enumerate((24, 34, 8, 12, 11, 13, 11, 13, 11, 13, 10, 11, 16, 16), 1):
         ws.column_dimensions[CL(i)].width = w
 
 
@@ -331,17 +436,17 @@ def _sheet_acts(wb, model):
         ws.column_dimensions[CL(i)].width = w
 
 
-def build_workbook(model, report_date, period=""):
+def build_workbook(model, report_date, period="", baseline=None, baseline_spk=None):
     wb = openpyxl.Workbook()
     _, rng = _sheet_by_dates(wb, model, report_date.strftime("%d.%m.%Y"), period)
-    _sheet_totals(wb, model, rng)
+    _sheet_totals(wb, model, rng, baseline, baseline_spk)
     _sheet_acts(wb, model)
     return wb
 
 
-def build_xlsx_bytes(model, report_date, period=""):
+def build_xlsx_bytes(model, report_date, period="", baseline=None, baseline_spk=None):
     buf = io.BytesIO()
-    build_workbook(model, report_date, period).save(buf)
+    build_workbook(model, report_date, period, baseline, baseline_spk).save(buf)
     return buf.getvalue()
 
 
