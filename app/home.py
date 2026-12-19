@@ -1,16 +1,16 @@
-"""Блок главной страницы (/admin), список актов, отчёт для АПК."""
+"""Блок главной страницы (/admin), список актов, отчёт для АПК и отчёт для сверки с бухгалтером."""
 import datetime, html
 from urllib.parse import quote
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from . import act_store, statuses, dashboard, apk_report
+from . import act_store, statuses, dashboard, apk_report, recon_report
 
 router = APIRouter()
 e = html.escape
 NAMES = {"tazovsky": "Тазовский", "antipauta": "Антипаюта", "gyda": "Гыда"}
 STYLE = ("<style>body{font:15px Arial;margin:24px;max-width:1100px}table{border-collapse:collapse}"
          "td,th{border:1px solid #bbb;padding:4px 8px}th{background:#f1e6e2}.n{color:#b26a00}.err{color:#c62828}"
-         "button{cursor:pointer;font:15px Arial;padding:6px 12px}</style>")
+         "tr.n td{background:#fff7e0}button{cursor:pointer;font:15px Arial;padding:6px 12px}</style>")
 fdate = lambda iso: "—" if not iso else "{2}.{1}.{0}".format(*iso.split("-"))
 fnum = lambda v, nd=2: "—" if v is None else f"{v:,.{nd}f}".replace(",", " ")
 
@@ -38,6 +38,7 @@ def home_block():
     cards = "".join(_card(p, s) for p, s in dashboard.home_stats().items())
     return (HOME_CSS + "<p id='homeMsg' class='warn'></p>" + f"<div class='hm'>{cards}</div>"
             "<div class='hm-bar'><a class='b' href='/apk'>Отчёт для АПК</a>"
+            "<a class='b' href='/sverka'>Отчёт для сверки с бухгалтером</a>"
             "<a class='b' href='/acts'>Все загруженные акты</a></div>")
 
 
@@ -94,5 +95,40 @@ def apk_download(year: int = 0):
     recs, _ = dashboard.apk_records(year)
     data = apk_report.build_xlsx_bytes(recs, rep_date, baseline)
     name = quote(f"otchet-po-uboiu-dlia-APK-{rep_date:%d.%m.%Y}.xlsx")
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
+
+
+# ---------------------------------------------------------------- отчёт для сверки с бухгалтером
+def _sverka_period(year, since, until):
+    if since or until:
+        return "Период: " + (f"с {fdate(since)} " if since else "") + (f"по {fdate(until)}" if until else "")
+    return f"Период: {year} год"
+
+
+@router.get("/sverka", response_class=HTMLResponse)
+def sverka_preview(year: int = 0, since: str = "", until: str = ""):
+    year, _, _ = _year_ctx(year)
+    model = recon_report.build_model(recon_report.collect_acts(year, since or None, until or None))
+    years = sorted(set(dashboard.apk_years()) | {year})
+    opts = "".join(f"<option {'selected' if y == year else ''}>{y}</option>" for y in years)
+    form = (f"<form method='get'>Год: <select name='year'>{opts}</select> "
+            f"с <input type='date' name='since' value='{e(since)}'> по <input type='date' name='until' value='{e(until)}'> "
+            "<button>Показать</button></form>")
+    body = recon_report.preview_html(model) if model["dates"] else "<p class='err'>За выбранный период актов нет.</p>"
+    link = f"/sverka.xlsx?year={year}&since={quote(since)}&until={quote(until)}"
+    return (f"<!doctype html><meta charset='utf-8'><title>Отчёт для сверки</title>{STYLE}"
+            "<p><a href='/admin'>← на главную</a></p><h1>Отчёт для сверки с бухгалтером</h1>" + form +
+            "<p>Все акты и все владельцы, независимо от отметки «забиты»: убойщики по датам и убойникам и мини-таблицы актов. "
+            "Строки без отметки «забиты» подсвечены, в отчёт для АПК они не входят.</p>"
+            f"<p><a href='{link}'><button>Скачать Excel</button></a></p>{body}")
+
+
+@router.get("/sverka.xlsx")
+def sverka_download(year: int = 0, since: str = "", until: str = ""):
+    year, rep_date, _ = _year_ctx(year)
+    model = recon_report.build_model(recon_report.collect_acts(year, since or None, until or None))
+    data = recon_report.build_xlsx_bytes(model, rep_date, _sverka_period(year, since, until))
+    name = quote(f"otchet-dlia-sverki-s-buhgalterom-{rep_date:%d.%m.%Y}.xlsx")
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
