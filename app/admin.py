@@ -377,7 +377,7 @@ function renderForm(){
   `<small>Какая упаковка должна быть у каждой продукции. Отдельно для свежей и для замороженной.</small>
    <h4>Свежая продукция</h4><table class="dt"><tbody>${packFresh}</tbody></table>
    <h4>Замороженная продукция</h4><table class="dt"><tbody>${packFrozen}</tbody></table>
-   <h4>Мешки по весу</h4><div class="row"><label>Кг веса на один мешок<input type="number" step="any" data-path="sack_kg.per" data-type="number" data-label="Кг на один мешок" value="${esc(getp(R,'sack_kg.per')||20)}"></label></div>
+   <h4>Мешки по весу</h4><div class="row"><label>Кг веса на один мешок<input type="number" step="any" data-path="sack_kg.per" data-type="number" data-label="Кг на один мешок" value="${esc(getp(R,'sack_kg.per')||20)}"></label><label>Штук камуса на один мешок<input type="number" step="any" data-path="sack_kg.kamus_per" data-type="number" data-label="Штук камуса на мешок" value="${esc(getp(R,'sack_kg.kamus_per')||50)}"></label></div>
    <small>Количество мешков = вес ÷ это число, с округлением вверх: при 20 кг вес 201 кг даёт 11 мешков.</small>`)+
  sec('labels','Этикетки и клейма',tag(true),
   `<div class="row">${txt('Этикетка: частники, Антипаюта, Гыда','labels.private',360)}${txt('Этикетка: бригады СПК (Тазовский)','labels.spk',360)}</div>

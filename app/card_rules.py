@@ -5,6 +5,7 @@ from .rules import get
 
 CODES = get("stamp_codes", {"antipauta": "80-19-05", "tazovsky": "80-19-01"})
 SACK_KG = float(get("sack_kg.per", 20.0) or 20.0)
+KAMUS_PER_SACK = float(get("sack_kg.kamus_per", 50) or 50)   # камус считается штуками: 1 мешок = 50 шт
 SACK_LO = get("sack_kg.lo", 15.0)
 SACK_HI = get("sack_kg.hi", 25.0)
 FRESH_DAYS = get("shelf_life.fresh_days", 10)
@@ -209,8 +210,11 @@ def expected_card(kind, cat, frozen, point, made, volume, act_count=None, act_da
         if mode == "ne_act":
             exp["pack_type"], exp["pack_range"] = "ne", cnt
         elif mode in ("sack_act", "sack_weight"):
-            w = weight if weight else (None if kind == "kamus" else volume)
-            n = max(1, math.ceil(w / SACK_KG - 1e-9)) if w else None
+            if kind == "kamus":      # для камуса объём в штуках: мешков = штуки / KAMUS_PER_SACK, округление вверх
+                n = max(1, math.ceil(volume / KAMUS_PER_SACK - 1e-9)) if volume else None
+            else:
+                w = weight if weight else volume
+                n = max(1, math.ceil(w / SACK_KG - 1e-9)) if w else None
             exp["pack_type"], exp["pack_range"] = "sack", ((n, n) if n else None)
         elif mode == "vp_kg":
             c = max(1, math.ceil((volume or 0) - 1e-9)) if volume else None

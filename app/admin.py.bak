@@ -337,7 +337,7 @@ const KIND_NAMES={carcass:'Туши и полутуши',head:'Головы',ton
 const PURPOSES={food:'прямо в пищу людям',feed:'прямо в корм животным',people:'для переработки в пищу людям',deactivate:'для переработки с обеззараживанием в пищу людям',animals:'для переработки в корм животным',technical:'для технических целей',util:'на утилизацию'};
 const CARCASS_ROWS={free_fresh:'Туши, свободная реализация, свежие',free_frozen:'Туши, свободная реализация, замороженные',finnoz:'Туши, финноз',provarka:'Туши, проварка',util:'Туши, утиль'};
 const PACK_FRESH={none:'упаковки нет',ne_act:'неупакованный, количество по акту'};
-const PACK_FROZEN={ne_act:'неупакованный, количество по акту',sack_act:'мешок, количество по акту',vp_kg:'вакуум, один пакет на каждый кг',sack_weight:'мешки по весу (границы задаются ниже)',ne:'неупакованный, количество не проверяется'};
+const PACK_FROZEN={ne_act:'неупакованный, количество по акту',sack_act:'мешок, количество по акту',vp_kg:'вакуум, один пакет на каждый кг',sack_weight:'мешки по весу (кг на мешок задаются ниже)',ne:'неупакованный, количество не проверяется'};
 const KIND_LEGEND=Object.entries(KIND_NAMES).map(([k,v])=>k+' — '+v).join('; ');
 const getp=(o,p)=>p.split('.').reduce((a,k)=>a==null?a:a[k],o);
 function setp(o,p,v){const ks=p.split('.');let a=o;ks.slice(0,-1).forEach(k=>{if(typeof a[k]!=='object'||a[k]===null)a[k]={};a=a[k]});a[ks[ks.length-1]]=v}
@@ -377,8 +377,8 @@ function renderForm(){
   `<small>Какая упаковка должна быть у каждой продукции. Отдельно для свежей и для замороженной.</small>
    <h4>Свежая продукция</h4><table class="dt"><tbody>${packFresh}</tbody></table>
    <h4>Замороженная продукция</h4><table class="dt"><tbody>${packFrozen}</tbody></table>
-   <h4>Мешки по весу</h4><div class="row">${num('Минимум на один мешок, кг','sack_kg.lo')}${num('Максимум на один мешок, кг','sack_kg.hi')}</div>
-   <small>Количество мешков получается делением веса на эти границы: от «вес ÷ максимум» до «вес ÷ минимум».</small>`)+
+   <h4>Мешки по весу</h4><div class="row"><label>Кг веса на один мешок<input type="number" step="any" data-path="sack_kg.per" data-type="number" data-label="Кг на один мешок" value="${esc(getp(R,'sack_kg.per')||20)}"></label></div>
+   <small>Количество мешков = вес ÷ это число, с округлением вверх: при 20 кг вес 201 кг даёт 11 мешков.</small>`)+
  sec('labels','Этикетки и клейма',tag(true),
   `<div class="row">${txt('Этикетка: частники, Антипаюта, Гыда','labels.private',360)}${txt('Этикетка: бригады СПК (Тазовский)','labels.spk',360)}</div>
    <div class="row">${txt('Код клейма Антипаюта','stamp_codes.antipauta',200)}${txt('Код клейма Тазовский','stamp_codes.tazovsky',200)}${txt('Код клейма Гыда (пока не задан)','stamp_codes.gyda',200)}</div>`)+
@@ -407,7 +407,7 @@ function collect(scope){
    rows.push(n)});
   setp(out,'weights.'+tb.dataset.w,rows)});
  if(out.freeze_percent&&out.freeze_percent.min>=out.freeze_percent.max)errs.push('Выморозка: минимум должен быть меньше максимума');
- if(out.sack_kg&&out.sack_kg.lo>=out.sack_kg.hi)errs.push('Мешок: минимум должен быть меньше максимума');
+ if(out.sack_kg&&!(out.sack_kg.per>0))errs.push('Мешок: вес на один мешок должен быть больше нуля');
  ['tolerance_kg','freeze_delay_days'].forEach(k=>{if(typeof out[k]==='number'&&out[k]<0)errs.push('Значение не может быть отрицательным')});
  ['fresh_days','frozen_carcass_months','frozen_other_months'].forEach(k=>{const v=getp(out,'shelf_life.'+k);if(typeof v==='number'&&v<=0)errs.push('Срок годности должен быть больше нуля')});
  return {out,errs};
