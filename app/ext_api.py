@@ -12,8 +12,31 @@ from .autofill import build_expected, notice_issues
 from . import act_store
 from .admin import router as admin_router
 from .home import router as home_router
+from .raw_plan import raw_plan
+from .raw_freeze import raw_freeze_plan, raw_freeze_match
 
 app = FastAPI(title="Меркурий-помощник")
+
+@app.post("/api/raw_freeze_plan")
+def api_raw_freeze_plan(data: dict):
+    try:
+        return raw_freeze_plan(data)
+    except Exception as ex:
+        return {"error": f"Ошибка плана сырья: {type(ex).__name__}: {ex}"}
+
+@app.post("/api/raw_freeze_match")
+def api_raw_freeze_match(data: dict):
+    try:
+        return raw_freeze_match(data)
+    except Exception as ex:
+        return {"error": f"Ошибка подбора записи: {type(ex).__name__}: {ex}"}
+
+@app.post("/api/raw_plan")
+def api_raw_plan(data: dict):
+    try:
+        return raw_plan(data)
+    except Exception as ex:
+        return {"error": f"Ошибка плана сырья: {type(ex).__name__}: {ex}"}
 
 @app.get("/favicon.ico")
 async def favicon():

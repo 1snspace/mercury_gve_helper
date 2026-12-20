@@ -7,6 +7,8 @@
 const MH_DEL_KEY = "mh_del_queue";     // очередь удаления
 const MH_FILL_KEY = "mh_fill_queue";   // очередь заполнения карточек
 const MH_SAVED_KEY = "mh_card_saved";  // номер карточки, в которой нажали «Сохранить»
+const MH_RAW_KEY = "mh_raw_plan";      // добавление сырья (живые животные)
+const MH_RAWF_KEY = "mh_raw_freeze";   // добавление сырья для заморозки
 const mhLoad = k => { try { return JSON.parse(sessionStorage.getItem(k) || "null"); } catch (e) { return null; } };
 const mhSave = (k, o) => sessionStorage.setItem(k, JSON.stringify(o));
 const mhClear = k => sessionStorage.removeItem(k);
@@ -20,6 +22,88 @@ const mhFindPanel = (needId, titleRe) => {
   }
   return null;
 };
+
+
+// ---- Сырьё: сопоставление владельца и выбор записи журнала ----
+const mhNormName = s => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/[«»"']/g, " ").replace(/\s+/g, " ").trim();
+// 2 — владелец совпал (фамилия и инициалы), 1 — совпала только фамилия (не используется), 0 — нет
+function mhOwnerMatch(actOwner, rowOwner) {
+  const a = mhNormName(actOwner), r = mhNormName(String(rowOwner || "").replace(/\s*\([^)]*\)\s*$/, ""));
+  if (!a || !r) return 0;
+  if (a === r) return 2;
+  const at = a.split(" "), rt = r.split(" ");
+  const person = /^[а-я-]+$/.test(at[0]) && at.length > 1 && at.slice(1).every(t => /^[а-я]\.?([а-я]\.?)?$/.test(t));
+  if (person) {
+    if (at[0] !== rt[0]) return 0;
+    const ai = at.slice(1).join("").replace(/[.\s]/g, "");
+    const ri = rt.slice(1, 3).map(t => t[0] || "").join("");
+    if (!ri) return 1;
+    return (ai.startsWith(ri) || ri.startsWith(ai)) ? 2 : 0;
+  }
+  return (r.includes(a) || a.includes(r)) ? 2 : 0;
+}
+function mhPickRaw(rows, heads, owner) {
+  const live = rows.filter(r => r.left != null);
+  let pool = live;
+  if (owner) {
+    pool = live.filter(r => mhOwnerMatch(owner, r.owner) > 0);
+    const strong = pool.filter(r => mhOwnerMatch(owner, r.owner) === 2);
+    if (strong.length) pool = strong;
+  }
+  const exact = pool.filter(r => r.left === heads);
+  if (exact.length === 1) return {pool, auto: exact[0], why: "остаток точно равен числу голов по акту"};
+  if (exact.length > 1) return {pool, auto: null, why: "несколько записей с таким остатком, выберите нужную"};
+  const more = pool.filter(r => r.left > heads).sort((x, y) => x.left - y.left);
+  if (more.length && (more.length === 1 || more[0].left < more[1].left))
+    return {pool, auto: more[0], why: `в записи осталось ${more[0].left} голов, впишу ${heads}`};
+  if (more.length) return {pool, auto: null, why: "несколько записей с подходящим остатком, выберите нужную"};
+  return {pool, auto: null, why: pool.length ? "ни в одной записи владельца нет нужного числа голов" : "записей этого владельца не найдено"};
+}
+
+
+// ---- Поиск записей журнала на странице добавления сырья (без клика по «лупе») ----
+// Ссылка-лупа — javascript:, из расширения она не срабатывает. Вместо неё нажимаем обычную кнопку «Найти»
+// в блоке расширенного поиска (у неё обычный onclick, как у строк списка).
+const MH_LIST = "#realTrafficVUAjaxListForm table.innerFormWide";
+async function mhRunSearch(o) {
+  const radio = q(`#realTrafficFindForm input[name="perishable"][value="${o.perishable}"]`);
+  if (!radio) throw new Error("не нашёл переключатель типа продукции");
+  radio.click();
+  const tpl = q('#realTrafficFindForm input[name="realTrafficVUTemplate"]');
+  if (tpl) setVal(tpl, o.keyword || "");
+  const d1 = q("#productionDateId"), d2 = q("#productionDateToId");
+  if (d1 && d2) { setVal(d1, o.date || ""); setVal(d2, o.date || ""); }
+  const before = q(MH_LIST);
+  const fresh = () => { const t = q(MH_LIST); return t && t !== before ? t : null; };
+  const go = q("#findFormRealTrafficVUBlock button.positive");
+  if (go) go.click();
+  let tbl = await waitFor(fresh, 5000);
+  if (!tbl) { runInPage("try { findRealTrafficVU(); } catch (e) {}"); tbl = await waitFor(fresh, 4000); }
+  if (!tbl) {
+    const loupe = [...document.querySelectorAll("#realTrafficFindForm a")].find(a => /findRealTrafficVU/.test(a.getAttribute("href") || ""));
+    if (loupe) { loupe.click(); tbl = await waitFor(fresh, 6000); }
+  }
+  if (!tbl) throw new Error("список записей не обновился");
+  return mhEnsure100(tbl);
+}
+async function mhEnsure100(tbl) {
+  const sel = q("#rows");
+  if (sel && sel.value !== "100") {
+    sel.value = "100";
+    sel.dispatchEvent(new Event("change", {bubbles: true}));
+    const t = await waitFor(() => { const x = q(MH_LIST); return x && x !== tbl ? x : null; }, 8000);
+    if (t) return t;
+  }
+  return tbl;
+}
+async function mhNextPage(tbl) {
+  const b = [...document.querySelectorAll("#pageNavBlock button")].find(x => /goToNextPage/.test(x.getAttribute("onclick") || "") && !x.disabled);
+  if (!b) return null;
+  b.click();
+  return waitFor(() => { const x = q(MH_LIST); return x && x !== tbl ? x : null; }, 10000);
+}
+const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язык", heart: "сердц", liver: "печен", kidney: "почк", valve: "клапан",
+  kaltyk: "калтык", head: "голов", hide: "шкур", kamus: "камус", hoof: "копыт", waste: "отход", nonfood_sub: "субпродукты оленьи непищевые"};
 
 // ================= Страница ТРАНЗАКЦИИ =================
 (function () {
@@ -75,7 +159,7 @@ const mhFindPanel = (needId, titleRe) => {
     root.appendChild(Object.assign(document.createElement("style"), {textContent:
       ".xl{font-size:12px;line-height:1.25;margin:2px 0}.xl input{margin:0 4px 0 0;vertical-align:middle}.xl small{color:#888}" +
       ".xhead{font-size:12px;margin:2px 0 4px}"}));
-    checkBtn.insertAdjacentHTML("afterend", ' <button id="xfind">Убрать лишнее</button> <button id="xfillall">Заполнить карточки</button>');
+    checkBtn.insertAdjacentHTML("afterend", ' <button id="xfind">Убрать лишнее</button> <button id="xfillall">Заполнить карточки</button> <button id="xraw">Добавить сырьё</button> <button id="xrawf">Сырьё для заморозки</button>');
     bodyEl.insertAdjacentHTML("beforebegin", '<div class="row" id="xbox" style="display:none"></div>');
     const box = $("xbox");
     let last = null;
@@ -238,8 +322,110 @@ const mhFindPanel = (needId, titleRe) => {
       location.href = next.editUrl;
     }
 
+    // ---------- «Добавить сырьё» (живые животные) ----------
+    const HEADS_RE = /(\d+)\s+голов[а-я]*\s*,\s*суммарный вес животных\s*-\s*(\d[\d\s\u00a0]*(?:[.,]\d+)?)\s*кг/gi;
+    function rawHeads() {
+      const tbl = hRaw.nextElementSibling;
+      if (!tbl) return null;
+      let n = null, w = null;
+      for (const m of mhClean(tbl.innerText || tbl.textContent).matchAll(HEADS_RE)) {
+        n = (n || 0) + parseInt(m[1], 10); w = (w || 0) + toNum(m[2]);
+      }
+      return n == null ? null : {heads: n, weight: w};
+    }
+    function rawLink() {
+      for (const s of [hRaw, hRaw.nextElementSibling]) {
+        const a = s && s.querySelector && s.querySelector('a[href*="addVetDocumentForm"]');
+        if (a) return new URL(a.getAttribute("href"), location.href).href;
+      }
+      const a = document.querySelector('a[href*="addVetDocumentForm"]');
+      return a ? new URL(a.getAttribute("href"), location.href).href : null;
+    }
+    async function showRawPlan() {
+      if (!MH.actId) { say("⚠ Акт не выбран. Нажмите значок расширения вверху браузера, выберите убойник и акт.", "warn"); return; }
+      say("Считываю данные акта…");
+      const res = await ask("raw_plan", {data: {actId: MH.actId, actScope: MH.actScope}});
+      if (!res || res.error) { say(mhEsc(res ? res.error : "Нет ответа от сервиса (запущен ли он?)"), "error"); return; }
+      const link = rawLink(), have = rawHeads();
+      let h = `<div class="xhead info">Сырьё: живые животные. Акт: <b>${mhEsc(res.label)}</b><br>` +
+        `Владелец: <b>${mhEsc(res.owner || "не указан")}</b>, голов по акту: <b>${res.heads == null ? "нет в акте" : res.heads}</b></div>`;
+      if (have) h += `<div class="xl ${have.heads === res.heads ? "ok" : "warn"}">Уже в транзакции: ${have.heads} голов${have.weight ? ", " + mhFmt(have.weight) + " кг" : ""}</div>`;
+      if (!link) h += '<div class="xl error">Не нашёл ссылку «Добавить» рядом с «Сырье»</div>';
+      else if (res.heads == null) h += '<div class="xl warn">В акте нет числа голов: добавьте сырьё вручную</div>';
+      else h += '<div class="xl info">Открою добавление сырья, найду записи живых животных этого владельца и выберу по числу голов. ' +
+        'Суммарный вес животных и «Сохранить» остаются за вами.</div><div><button id="xrawgo">Открыть добавление сырья</button></div>';
+      box.innerHTML = h; show(true);
+      const go = $("xrawgo");
+      if (go) go.onclick = () => {
+        mhSave(MH_RAW_KEY, {tx: txPk(), heads: res.heads, owner: res.owner || "", label: res.label, stage: "search"});
+        location.href = link;
+      };
+    }
+    function checkRawReturn() {
+      const r = mhLoad(MH_RAW_KEY);
+      if (!r) return false;
+      if (r.tx !== txPk() || r.stage !== "opened") { mhClear(MH_RAW_KEY); return false; }
+      mhClear(MH_RAW_KEY);
+      const have = rawHeads();
+      if (have && have.heads === r.heads) say(`✔ Сырьё в транзакции: ${have.heads} голов${have.weight ? ", " + mhFmt(have.weight) + " кг" : ""}. Нажмите «Проверить шаблон».`, "ok");
+      else if (have) say(`⚠ В транзакции сырья ${have.heads} голов, по акту ${r.heads}.`, "warn");
+      else say("⚠ Сырьё в транзакции не найдено: запись не сохранена? Нажмите «Добавить сырьё» ещё раз.", "warn");
+      return true;
+    }
+
+    // ---------- «Сырьё для заморозки» ----------
+    function readRawLines() {
+      const lines = [], tbl = hRaw.nextElementSibling;
+      if (!tbl) return lines;
+      for (const td of tbl.querySelectorAll("td")) {
+        if (td.querySelector("table")) continue;
+        const first = (td.innerText || "").split("\n").map(mhClean).find(x => x);
+        const ln = first && lineFromCell(first, null, null);
+        if (ln) lines.push({name: ln.name, volume: ln.volume, unit: ln.unit});
+      }
+      return lines;
+    }
+    async function showRawFreeze() {
+      if (!MH.actId) { say("⚠ Акт не выбран. Нажмите значок расширения вверху браузера, выберите убойник и акт.", "warn"); return; }
+      say("Считаю сырьё по акту…");
+      const lines = readLines().map(l => ({name: l.name, volume: l.volume, unit: l.unit}));
+      const res = await ask("raw_freeze_plan", {data: {actId: MH.actId, actScope: MH.actScope, lines, rawLines: readRawLines()}});
+      if (!res || res.error) { say(mhEsc(res ? res.error : "Нет ответа от сервиса (запущен ли он?)"), "error"); return; }
+      if (!res.frozen) { say("В шаблоне не заморозка: для свежей продукции сырьё — живые животные («Добавить сырьё»).", "warn"); return; }
+      const todo = res.needs.filter(n => !n.have), link = rawLink();
+      let h = `<div class="xhead info">Сырьё для заморозки. Акт: <b>${mhEsc(res.label)}</b>, дата записей ${mhEsc(res.date)}</div>`;
+      h += res.needs.map(n => `<div class="xl ${n.have ? "ok" : "info"}">${n.have ? "✔" : "•"} ${mhEsc(n.title)}: ${mhFmt(n.volume)} ${n.unit === "шт" ? "шт" : "кг"}${n.have ? " — уже в сырье" : ""}</div>`).join("");
+      if (!res.needs.length) h += '<div class="xl warn">В акте нет значений для сырья</div>';
+      else if (!todo.length) h += '<div class="xl ok">Всё сырьё уже добавлено</div>';
+      else if (!link) h += '<div class="xl error">Не нашёл ссылку «Добавить» рядом с «Сырье»</div>';
+      else h += `<div class="xl info">Скрипт по очереди найдёт записи журнала за ${mhEsc(res.date)} с нужным весом, впишет объём и сохранит (перед каждым сохранением пауза и кнопка «Стоп»).</div><div><button id="xrfgo">Добавить недостающее (${todo.length})</button></div>`;
+      box.innerHTML = h; show(true);
+      const go = $("xrfgo");
+      if (go) go.onclick = () => {
+        mhSave(MH_RAWF_KEY, {tx: txPk(), actId: MH.actId, actScope: MH.actScope, date: res.date, label: res.label,
+          items: todo.map(n => ({...n, status: "todo"})), idx: 0, stage: "search"});
+        location.href = link;
+      };
+    }
+    function checkRawFreezeReturn() {
+      const r = mhLoad(MH_RAWF_KEY);
+      if (!r) return false;
+      if (r.tx !== txPk()) { mhClear(MH_RAWF_KEY); return false; }
+      if (r.stage === "search") { mhClear(MH_RAWF_KEY); return false; }
+      if (r.stage === "saving" && r.items[r.idx]) r.items[r.idx].status = "done";
+      mhClear(MH_RAWF_KEY);
+      const done = r.items.filter(i => i.status === "done").length, left = r.items.filter(i => i.status === "todo").length;
+      say(left ? `⚠ Сырьё добавлено: ${done} из ${r.items.length}. Остановилось на «${mhEsc((r.items.find(i => i.status !== "done") || {}).title || "")}». Нажмите «Сырьё для заморозки» ещё раз.`
+        : `✔ Сырьё добавлено (${done}). Нажмите «Проверить шаблон».`, left ? "warn" : "ok");
+      return true;
+    }
+
+    $("xraw").onclick = showRawPlan;
+    $("xrawf").onclick = showRawFreeze;
     $("xfind").onclick = find;
     $("xfillall").onclick = showPlan;
+    checkRawReturn();
+    checkRawFreezeReturn();
     stepDelete();
     stepFill();
   }
@@ -309,6 +495,9 @@ const mhFindPanel = (needId, titleRe) => {
       // 1) Сначала сверка с актом: если карточка уже верна, ничего не трогаем
       msg("сверяю с актом…");
       if (!(await runCheck())) { fail("проверка не ответила"); return; }
+      if ([...body.querySelectorAll(".line")].some(e => /В акте нет значения/.test(e.textContent))) {
+        msg("в акте нет значения для этой позиции, возвращаюсь для удаления строки"); await backToTransaction("extra"); return;
+      }
       if (!errorsOf().length) { msg("уже соответствует акту, возвращаюсь"); await backToTransaction("ok"); return; }
 
       // 2) Расхождение: заполняем по акту
@@ -324,8 +513,8 @@ const mhFindPanel = (needId, titleRe) => {
         fail(t); return;
       }
       const noVal = [...info.querySelectorAll(".warn")].map(e => mhClean(e.textContent)).find(t => /В акте нет значения/.test(t));
-      const nt = ((q('[name="notice"]') || {}).value || "");
-      if (noVal && /финноз|проварк/i.test(nt)) { msg("в акте нет такой категории туш, возвращаюсь для удаления строки"); await backToTransaction("extra"); return; }
+      // В акте нет значения для этой позиции (финноз, проварка, утиль, язык и т.д.) — строку удаляем, упаковку не трогаем
+      if (noVal) { msg("в акте нет значения для этой позиции, возвращаюсь для удаления строки"); await backToTransaction("extra"); return; }
       await sleep(1500);                                              // предназначение подставляется после заполнения
       guard();
       msg("упаковка и маркировка…");
@@ -355,5 +544,186 @@ const mhFindPanel = (needId, titleRe) => {
     } catch (e) {
       if (!aborted) fail("сбой: " + (e && e.message || e));
     }
+  })();
+})();
+
+
+// ================= Страница ДОБАВЛЕНИЯ СЫРЬЯ (живые животные) =================
+(function () {
+  if (!document.querySelector("#realTrafficFindForm")) return;
+  const txEl = q('form[name="contractAddForm"] input[name="transactionPk"]');
+  const qd = mhLoad(MH_RAW_KEY);
+  if (!qd || !txEl || qd.tx !== txEl.value || (qd.stage !== "search" && qd.stage !== "opened")) return;
+  qd.stage = "opened"; mhSave(MH_RAW_KEY, qd);
+
+  (async () => {
+    await new Promise(r => loadMhState(r));
+    const root = mhPanel("Меркурий-помощник: сырьё", 400, '<div class="row" id="rinfo"></div><div class="row" id="rbody"></div>');
+    const $ = id => root.getElementById(id);
+    const info = $("rinfo"), list = $("rbody");
+    const say = (h, c) => { info.innerHTML = `<div class="line ${c || "info"}">${h}</div>`; };
+    const stopBtn = ' <button id="rstop">Стоп</button>';
+    let stopped = false;
+    const guard = () => { if (stopped) throw new Error("stop"); };
+    const arm = () => { const b = $("rstop"); if (b) b.onclick = () => { stopped = true; mhClear(MH_RAW_KEY); say("Остановлено.", "warn"); }; };
+    const fail = t => { say("✖ " + mhEsc(t) + "<br>Добавьте сырьё вручную.", "error"); };
+    const rowOf = tr => {
+      const m = (tr.getAttribute("onclick") || "").match(/chooseTraffic\((\d+)\)/);
+      const tds = tr.querySelectorAll("td");
+      const cell = i => mhClean(tds[i] ? tds[i].textContent : "");
+      const left = cell(1).match(/^(\d+(?:[.,]\d+)?)\s*голов/i);
+      return {id: m && m[1], name: cell(0), left: left ? parseFloat(left[1].replace(",", ".")) : null, leftText: cell(1),
+        born: cell(2), owner: cell(4).replace(/\s*\([^)]*\)\s*$/, ""), tr};
+    };
+    const choose = async (row, heads) => {
+      say(`Открываю запись ${mhEsc(row.owner)} (${mhEsc(row.leftText)})…`);
+      row.tr.click();
+      const w = await waitFor(() => q("#input-weight") && q("#animal-total-weight") ? q("#input-weight") : null, 12000);
+      if (!w) { fail("форма записи не открылась"); return; }
+      const listed = document.querySelectorAll("#tbodyAnimalList tr").length;
+      let msg = "";
+      if (listed) {
+        msg = `В описи ${listed} животн. — число голов отметьте в описи вручную.`;
+      } else if (heads <= row.left) {
+        setVal(w, String(heads)); msg = `Число голов: <b>${heads}</b>. `;
+      } else { msg = `⚠ В записи только ${row.left} голов, нужно ${heads}. Число голов проверьте вручную. `; }
+      const wt = q("#animal-total-weight");
+      wt.style.outline = "3px solid #c62828"; wt.scrollIntoView({block: "center"}); wt.focus();
+      say(`✔ Выбрано: ${mhEsc(row.owner)}, ${mhEsc(row.leftText)}. ${msg}<br><b>Укажите «Суммарный вес животных (кг)»</b> (поле выделено) и нажмите «Сохранить» сами.`, "ok");
+      list.innerHTML = "";
+    };
+    try {
+      const owner = qd.owner, heads = qd.heads;
+      say(`Ищу живых животных. Владелец: <b>${mhEsc(owner || "любой")}</b>, голов: <b>${heads}</b>…${stopBtn}`); arm();
+      await sleep(800); guard();
+      let tbl = await mhRunSearch({perishable: "animal", keyword: ""});
+      guard();
+      let rows = [], pick = null;
+      for (let pg = 0; pg < 30; pg++) {
+        rows = [...tbl.querySelectorAll("tr.active")].map(rowOf).filter(r => r.id);
+        pick = mhPickRaw(rows, heads, owner);
+        if (pick.auto) break;
+        const nxt = await mhNextPage(tbl);
+        guard();
+        if (!nxt) break;
+        tbl = nxt;
+      }
+      if (!rows.length) { fail("записей живых животных нет"); return; }
+      if (pick.auto) { say(`Нашёл запись: ${mhEsc(pick.why)}.`); await choose(pick.auto, heads); return; }
+      say(`⚠ ${mhEsc(pick.why)}.`, "warn");
+      const show = pick.pool.length ? pick.pool : rows;
+      list.innerHTML = show.map((r, i) => `<div class="line"><button data-i="${i}">Выбрать</button> <b>№ ${mhEsc(r.id)}</b> · ${mhEsc(r.owner)} · ${mhEsc(r.leftText)} · ${mhEsc(r.born)}</div>`).join("");
+      list.querySelectorAll("button[data-i]").forEach(b => { b.onclick = () => choose(show[+b.dataset.i], heads); });
+    } catch (e) { if (!stopped) fail("сбой: " + (e && e.message || e)); }
+  })();
+})();
+
+
+// ================= Страница ДОБАВЛЕНИЯ СЫРЬЯ для заморозки =================
+(function () {
+  if (!document.querySelector("#realTrafficFindForm")) return;
+  const txEl = q('form[name="contractAddForm"] input[name="transactionPk"]');
+  const qd = mhLoad(MH_RAWF_KEY);
+  if (!qd || !txEl || qd.tx !== txEl.value) return;
+
+  (async () => {
+    await new Promise(r => loadMhState(r));
+    const root = mhPanel("Меркурий-помощник: сырьё для заморозки", 420, '<div class="row" id="rinfo"></div><div class="row" id="rbody"></div>');
+    const $ = id => root.getElementById(id);
+    const info = $("rinfo"), list = $("rbody");
+    let stopped = false;
+    const say = (h, c) => { info.innerHTML = `<div class="line ${c || "info"}">${h}</div>`; };
+    const stopBtn = ' <button id="rstop">Стоп</button>';
+    const arm = () => { const b = $("rstop"); if (b) b.onclick = () => { stopped = true; say("Остановлено. Состояние сохранено: вернитесь в транзакцию.", "warn"); }; };
+    const guard = () => { if (stopped) throw new Error("stop"); };
+    const save = () => mhSave(MH_RAWF_KEY, qd);
+    const fail = t => { say("✖ " + mhEsc(t) + "<br>Остальное добавьте вручную или нажмите «Сырьё для заморозки» в транзакции.", "error"); };
+    const rowOf = tr => {
+      const m = (tr.getAttribute("onclick") || "").match(/chooseTraffic\((\d+)\)/);
+      const tds = tr.querySelectorAll("td");
+      const cell = i => mhClean(tds[i] ? tds[i].textContent : "");
+      const left = cell(1).match(/^(\d+(?:[.,]\d+)?)\s*(кг|шт|тонн)/i);
+      const date = (cell(2).match(/\d{2}\.\d{2}\.\d{4}/) || [""])[0];
+      return {id: m && m[1], name: cell(0), left: left ? parseFloat(left[1].replace(",", ".")) * (/тонн/i.test(left[2]) ? 1000 : 1) : null,
+        leftText: cell(1), date, stamp: cell(5), tr};
+    };
+    const step = () => qd.items[qd.idx];
+
+    // страница открыта после «Сохранить и добавить еще» — предыдущая позиция добавлена
+    if (qd.stage === "saving") { const prev = step(); if (prev) prev.status = "done"; qd.idx++; delete qd.picks; qd.pi = 0; }
+    qd.stage = "search"; save();
+
+    try {
+      while (qd.idx < qd.items.length) {
+        const it = step();
+        say(`(${qd.idx + 1}/${qd.items.length}) ${mhEsc(it.title)}: ${mhFmt(it.volume)} ${it.unit}…${stopBtn}`); arm();
+        await sleep(600); guard();
+        const parseRows = t => [...t.querySelectorAll("tr.active")].map(rowOf).filter(r => r.id);
+        const kw = MH_KEYWORD[it.kind] || "";
+        let tbl = await mhRunSearch({perishable: it.perishable, keyword: kw, date: qd.date});
+        guard();
+        let rows = parseRows(tbl);
+        if (!rows.length && kw) {
+          say(`По слову «${mhEsc(kw)}» записей нет, ищу без него…${stopBtn}`); arm();
+          tbl = await mhRunSearch({perishable: it.perishable, keyword: "", date: qd.date});
+          guard();
+          rows = parseRows(tbl);
+        }
+        const resumed = qd.picks && qd.pi > 0;
+        let res = null;
+        for (let pg = 0; pg < 30; pg++) {
+          rows = parseRows(tbl);
+          res = resumed ? {picks: qd.picks} : await ask("raw_freeze_match", {data: {actId: qd.actId, actScope: qd.actScope, need: it,
+            rows: rows.map(r => ({id: r.id, name: r.name, left: r.left, date: r.date, stamp: r.stamp}))}});
+          guard();
+          if (!res || res.error) { fail(res ? res.error : "нет ответа сервиса"); return; }
+          const found = res.picks.length && (!resumed || rows.some(r => r.id === res.picks[0].id));
+          if (found || (res.candidates || []).length > 1) break;
+          const nxt = await mhNextPage(tbl);
+          guard();
+          if (!nxt) break;
+          tbl = nxt;
+          say(`(${qd.idx + 1}/${qd.items.length}) ${mhEsc(it.title)}: ищу на следующей странице списка…${stopBtn}`); arm();
+        }
+        if (!res.picks.length) {
+          say(`⚠ ${mhEsc(it.title)}: ${mhEsc(res.why)}.`, "warn");
+          const cands = (res.candidates || []).map(c => rows.find(r => r.id === c.id)).filter(Boolean);
+          list.innerHTML = cands.length ? cands.map((r, i) => `<div class="line"><button data-i="${i}">Выбрать</button> <b>№ ${mhEsc(r.id)}</b> · ${mhEsc(r.name)} · ${mhEsc(r.leftText)} · ${mhEsc(r.date)} · ${mhEsc(r.stamp)}</div>`).join("")
+            : '<div class="line muted">Подходящих записей нет. Пропустите позицию или добавьте вручную.</div>';
+          list.innerHTML += '<div class="line"><button id="rskip">Пропустить позицию</button></div>';
+          const choice = await new Promise(resolve => {
+            list.querySelectorAll("button[data-i]").forEach(b => { b.onclick = () => resolve({pick: cands[+b.dataset.i]}); });
+            $("rskip").onclick = () => resolve({skip: true});
+          });
+          list.innerHTML = "";
+          if (choice.skip) { it.status = "skip"; qd.idx++; save(); continue; }
+          res.picks = [{id: choice.pick.id, left: choice.pick.left, take: Math.min(choice.pick.left, it.volume)}];
+        }
+        qd.picks = res.picks; qd.pi = resumed ? qd.pi : 0;
+        const pick = qd.picks[qd.pi], row = rows.find(r => r.id === pick.id);
+        if (!row) { fail("запись исчезла из списка"); return; }
+        say(`Выбрана запись: ${mhEsc(row.name)}, ${mhEsc(row.leftText)}. Заполняю…${stopBtn}`); arm();
+        row.tr.click();
+        const w = await waitFor(() => q("#input-weight"), 12000);
+        guard();
+        if (!w) { fail("форма записи не открылась"); return; }
+        setVal(w, String(pick.take));
+        const last = qd.idx === qd.items.length - 1 && qd.pi === qd.picks.length - 1;
+        say(`✔ ${mhEsc(it.title)}: объём ${mhFmt(pick.take)}. Сохраняю через 2 сек…${stopBtn}`, "ok"); arm();
+        await sleep(2000); guard();
+        qd.stage = "saving"; if (qd.pi < qd.picks.length - 1) { qd.pi++; qd.stage = "savingPart"; } save();
+        const action = last ? "addVetDocument" : "addNextVetDocument";
+        const btn = [...document.querySelectorAll("button.positive")].find(b => (b.getAttribute("onclick") || "").includes(`"${action}"`) || (b.getAttribute("onclick") || "").includes(`&quot;${action}&quot;`));
+        if (!btn) { fail("не нашёл кнопку «Сохранить»"); return; }
+        btn.click();
+        await sleep(15000);
+        if (!stopped) fail("после «Сохранить» страница не перешла дальше — проверьте сообщения Меркурия");
+        return;
+      }
+      qd.stage = "done"; save();
+      say("✔ Все позиции обработаны. Возвращаюсь в транзакцию…", "ok");
+      await sleep(800);
+      location.href = `operatorui?_action=showTransactionForm&transactionPk=${qd.tx}&pageList=&all=true`;
+    } catch (e) { if (!stopped) fail("сбой: " + (e && e.message || e)); }
   })();
 })();

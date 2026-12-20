@@ -12,6 +12,9 @@ const unwrap = r => (r && r.ok && r.data) ? r.data : r;
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const routes = {
+    raw_freeze_plan: async () => unwrap(await call("/api/raw_freeze_plan", post(msg.data))),
+    raw_freeze_match: async () => unwrap(await call("/api/raw_freeze_match", post(msg.data))),
+    raw_plan: async () => unwrap(await call("/api/raw_plan", post(msg.data))),
     check: async () => unwrap(await call("/api/check_card", post(msg.card))),
     check_template: async () => unwrap(await call("/api/check_template", post(msg.data))),
     template_extras: async () => unwrap(await call("/api/template_extras", post(msg.data))),
