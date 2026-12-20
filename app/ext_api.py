@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from .card_rules import check_card, FREEZE_MIN, FREEZE_MAX
 from .act_parser import parse_act
 from .template_rules import check_template
+from .template_extras import find_extras
 from .autofill import build_expected, notice_issues
 from . import act_store
 from .admin import router as admin_router
@@ -87,6 +88,14 @@ def api_check_template(data: dict):
     except Exception as ex:
         return {"point": None, "frozen": None, "issues": [
             {"level": "error", "message": f"Внутренняя ошибка проверки шаблона: {type(ex).__name__}: {ex}"}]}
+
+
+@app.post("/api/template_extras")
+def api_template_extras(data: dict):
+    try:
+        return find_extras(data)
+    except Exception as ex:
+        return {"error": f"Ошибка поиска лишних строк: {type(ex).__name__}: {ex}"}
 
 
 @app.post("/api/expected")

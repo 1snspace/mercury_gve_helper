@@ -14,6 +14,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const routes = {
     check: async () => unwrap(await call("/api/check_card", post(msg.card))),
     check_template: async () => unwrap(await call("/api/check_template", post(msg.data))),
+    template_extras: async () => unwrap(await call("/api/template_extras", post(msg.data))),
     expected: async () => unwrap(await call("/api/expected", post(msg.card))),
     acts: async () => unwrap(await call("/api/acts"))
   };
