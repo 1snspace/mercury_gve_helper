@@ -25,7 +25,6 @@ function showCurrent() {
       : '<span class="warn">Акт не выбран</span>';
     const rb = $("reset");
     if (rb) rb.onclick = () => chrome.storage.local.remove(["mh_act_id", "mh_act_scope", "mh_act_label", "mh_point"], showCurrent);
-        if (rb) rb.onclick = () => chrome.storage.local.remove(["mh_act_id", "mh_act_scope", "mh_act_label", "mh_point"], showCurrent);
     refreshMarks();
     if (point) render();
   });

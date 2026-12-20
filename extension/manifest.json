@@ -39,7 +39,8 @@
       ],
       "js": [
         "content.js",
-        "template_cleanup.js"
+        "template_cleanup.js",
+        "day_run.js"
       ],
       "run_at": "document_idle"
     }
