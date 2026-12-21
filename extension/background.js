@@ -10,8 +10,45 @@ async function call(path, opts) {
 const post = body => ({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
 const unwrap = r => (r && r.ok && r.data) ? r.data : r;
 
+// ---- звуковой сигнал: звук играет скрытая страница offscreen.html (работает и без нажатия кнопки на странице) ----
+async function ensureOffscreen() {
+  const url = chrome.runtime.getURL("offscreen.html");
+  try {
+    if (chrome.runtime.getContexts) {
+      const ctx = await chrome.runtime.getContexts({contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [url]});
+      if (ctx.length) return;
+    }
+  } catch (e) {}
+  try {
+    await chrome.offscreen.createDocument({url: "offscreen.html", reasons: ["AUDIO_PLAYBACK"],
+      justification: "Звуковой сигнал о завершении или ошибке заполнения транзакции"});
+  } catch (e) {
+    if (!/single offscreen|already exists/i.test(String(e))) throw e;
+  }
+}
+async function playSound(kind) {
+  const s = await chrome.storage.local.get("mh_sound");
+  if (s.mh_sound === false) return {ok: true, muted: true};
+  await ensureOffscreen();
+  chrome.runtime.sendMessage({target: "offscreen", kind}).catch(() => {});
+  return {ok: true};
+}
+
+// ---- сообщаем сервису версию расширения (для напоминаний на странице сервиса) ----
+const EXT_VERSION = chrome.runtime.getManifest().version;
+let lastHello = 0;
+function hello() {
+  if (Date.now() - lastHello < 60000) return;
+  lastHello = Date.now();
+  call("/api/ext_hello", post({version: EXT_VERSION})).catch(() => {});
+}
+hello();
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && msg.target === "offscreen") return;
+  hello();
   const routes = {
+    sound: async () => playSound(msg.kind),
     raw_freeze_plan: async () => unwrap(await call("/api/raw_freeze_plan", post(msg.data))),
     raw_freeze_match: async () => unwrap(await call("/api/raw_freeze_match", post(msg.data))),
     raw_plan: async () => unwrap(await call("/api/raw_plan", post(msg.data))),

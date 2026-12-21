@@ -314,13 +314,18 @@ function copyDiag(){
 
 
 def inject(page):
-    """Добавляет в шапку /admin кнопки «Копии» и «Диагностика» и их окна."""
+    """Добавляет на /admin кнопки «Копии» и «Диагностика», их окна и блок напоминаний."""
     try:
         from .backup import BUTTON as BK_BUTTON, BOX as BK_BOX
     except Exception:
         BK_BUTTON, BK_BOX = "", ""
+    try:
+        from .reminders import BOX as REM_BOX
+    except Exception:
+        REM_BOX = ""
     page = page.replace('<span class="svc">', '<span class="svc">' + BK_BUTTON + BUTTON, 1)
-    boxes = BK_BOX + BOX
+    page = page.replace("<main>", '<main><div id="remBox"></div>', 1)
+    boxes = BK_BOX + BOX + REM_BOX
     return page.replace("</body>", boxes + "</body>", 1) if "</body>" in page else page + boxes
 
 
