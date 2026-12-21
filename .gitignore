@@ -1,17 +1,23 @@
-﻿.venv/
+# окружение и кэши
+.venv/
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# рабочая база не хранится в Git; копии из data/backups/ хранятся намеренно
 data/*.db
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm
-backup/
-*.log
-.DS_Store
-Thumbs.db
 
-.idea/
+# резервные и временные файлы правок (rules.json.bak сервис создаёт сам при сохранении правил)
+*.bak
+*.orig
+*.tmp
+backup/
 app_backup/
-rules.json.bak
-rules.json.tmp
