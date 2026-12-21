@@ -193,6 +193,20 @@ def _all_paths(app):
     return paths
 
 
+def _sounds():
+    folder = os.path.join(ROOT, "extension", "sounds")
+    found = {}
+    for kind in ("done", "error"):
+        for ext in ("mp3", "wav", "ogg"):
+            if os.path.exists(os.path.join(folder, f"{kind}.{ext}")):
+                found[kind] = f"{kind}.{ext}"
+                break
+    names = {"done": "готово", "error": "ошибка"}
+    detail = "; ".join(f"{names[k]}: {found.get(k, 'встроенный сигнал')}" for k in ("done", "error"))
+    return [_r("Звуковые сигналы", OK, detail,
+               "Свои звуки: файлы done.mp3 и error.mp3 в extension/sounds/ (см. README в этой папке)" if not found else "")]
+
+
 def _routes(app):
     if app is None:
         return []
@@ -271,7 +285,7 @@ def _hygiene():
 def run_checks(app=None):
     out = []
     for name, fn in (("Сервис", _service), ("База", _database), ("Правила", _rules), ("Файлы", _files),
-                     ("Расширение", _extension), ("Адреса", lambda: _routes(app)), ("Программа", _modules),
+                     ("Расширение", _extension), ("Звуки", _sounds), ("Адреса", lambda: _routes(app)), ("Программа", _modules),
                      ("Отчёт", _report), ("Копии", _backups), ("Порядок в проекте", _hygiene)):
         out += _guard(name, fn)
     return out

@@ -28,12 +28,38 @@ const SOUNDS = {
   done: [{f: 523.25, d: 0.12}, {f: 659.25, d: 0.12}, {f: 783.99, d: 0.12}, {f: 1046.5, d: 0.35}],
   error: [{f: 220, d: 0.28, sq: true, gap: 0.12}, {f: 220, d: 0.28, sq: true, gap: 0.12}, {f: 165, d: 0.5, sq: true}]
 };
+// Свои звуки: extension/sounds/done.(mp3|wav|ogg) и error.(mp3|wav|ogg). Нет файла - играет встроенный сигнал.
+const EXTS = ["mp3", "wav", "ogg"];
+const custom = {};
+async function loadCustom(kind, fetchFn) {
+  if (kind in custom) return custom[kind];
+  custom[kind] = null;
+  for (const ext of EXTS) {
+    try {
+      const r = await fetchFn(`sounds/${kind}.${ext}`);
+      if (r && r.ok) { custom[kind] = await r.blob(); break; }
+    } catch (e) {}
+  }
+  return custom[kind];
+}
+function playBlob(blob, stopAfterMs) {
+  const a = new Audio(URL.createObjectURL(blob));
+  a.volume = 0.8;
+  const t = setTimeout(() => a.pause(), stopAfterMs || 8000);
+  a.addEventListener("ended", () => clearTimeout(t));
+  return a.play();
+}
+async function play(kind) {
+  const own = await loadCustom(kind, fetch);
+  if (own) {
+    try { await playBlob(own); return; } catch (e) { custom[kind] = null; }   // файл не воспроизводится: играем встроенный
+  }
+  playBlob(wav(SOUNDS[kind]), 4000).catch(() => {});
+}
 if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
   chrome.runtime.onMessage.addListener(m => {
     if (!m || m.target !== "offscreen" || !SOUNDS[m.kind]) return;
-    const a = new Audio(URL.createObjectURL(wav(SOUNDS[m.kind])));
-    a.volume = 0.8;
-    a.play().catch(() => {});
+    play(m.kind);
   });
 }
-if (typeof module !== "undefined") module.exports = {wav, SOUNDS};
+if (typeof module !== "undefined") module.exports = {wav, SOUNDS, loadCustom, custom};
