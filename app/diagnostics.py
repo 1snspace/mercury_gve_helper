@@ -323,9 +323,13 @@ def inject(page):
         from .reminders import BOX as REM_BOX
     except Exception:
         REM_BOX = ""
-    page = page.replace('<span class="svc">', '<span class="svc">' + BK_BUTTON + BUTTON, 1)
+    try:
+        from .settings import BUTTON as SND_BUTTON, BOX as SND_BOX
+    except Exception:
+        SND_BUTTON, SND_BOX = "", ""
+    page = page.replace('<span class="svc">', '<span class="svc">' + SND_BUTTON + BK_BUTTON + BUTTON, 1)
     page = page.replace("<main>", '<main><div id="remBox"></div>', 1)
-    boxes = BK_BOX + BOX + REM_BOX
+    boxes = BK_BOX + BOX + REM_BOX + SND_BOX
     return page.replace("</body>", boxes + "</body>", 1) if "</body>" in page else page + boxes
 
 

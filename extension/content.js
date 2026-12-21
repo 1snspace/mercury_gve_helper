@@ -17,7 +17,7 @@ const ask = (type, payload) => new Promise(r => {
 });
 async function waitFor(fn, ms) {
   const end = Date.now() + (ms || 4000);
-  while (Date.now() < end) { const v = fn(); if (v) return v; await sleep(150); }
+  while (Date.now() < end) { const v = fn(); if (v) return v; await sleep(60); }
   return null;
 }
 function runInPage(code) {
@@ -211,7 +211,7 @@ const issuesHtml = list => (list || []).map(i => `<div class="line ${i.level}">$
     const text = li.textContent.trim();
     li.dispatchEvent(new MouseEvent("mouseup", {bubbles: true, button: 0}));
     li.dispatchEvent(new MouseEvent("click", {bubbles: true, button: 0}));
-    await sleep(300);
+    await sleep(120);
     return text;
   }
   async function doPurpose(key) {
@@ -240,7 +240,7 @@ const issuesHtml = list => (list || []).map(i => `<div class="line ${i.level}">$
     else { const add = [...document.querySelectorAll("a")].find(a => (a.getAttribute("href") || "").includes("openAddBlock")); if (add) add.click(); }
     const dlg = await waitFor(() => { const d = q("#packingBlock"); return d && d.offsetParent ? d : null; }, 5000);
     if (!dlg) { say("Окно упаковки не открылось", "error"); return; }
-    await sleep(400);
+    await sleep(150);
     const lvl = await setPlainSelect(q("#levelList"), t => t.startsWith(low(p.level)));
     const spec = PACK[p.type];
     const pk = await pickSelect2(q("#packingList"), spec.pred, spec.key);
@@ -262,7 +262,8 @@ const issuesHtml = list => (list || []).map(i => `<div class="line ${i.level}">$
       return;
     }
     q("#savePacking").click();
-    await sleep(600);
+    await waitFor(() => { const d = q("#packingBlock"); return !(d && d.offsetParent); }, 1500);
+    await sleep(100);
     say(`Упаковка: ${lvl || ""}, ${pk}, ${p.count} шт., маркировка «${p.marking}»`);
   }
 

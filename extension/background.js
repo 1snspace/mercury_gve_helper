@@ -27,8 +27,11 @@ async function ensureOffscreen() {
   }
 }
 async function playSound(kind) {
-  const s = await chrome.storage.local.get("mh_sound");
-  if (s.mh_sound === false) return {ok: true, muted: true};
+  // Включено ли звучание, решает кнопка «Звук» на странице сервиса (/admin); если сервис недоступен, звук включён
+  try {
+    const st = await call("/api/settings");
+    if (st && st.sound === false) return {ok: true, muted: true};
+  } catch (e) {}
   await ensureOffscreen();
   chrome.runtime.sendMessage({target: "offscreen", kind}).catch(() => {});
   return {ok: true};

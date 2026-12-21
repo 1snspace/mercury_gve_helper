@@ -145,7 +145,7 @@
     await sleep(1200);                                              // init() в template_cleanup.js успевает показать итог возврата
     if (d.stage === "raw") {
       const t = txt();
-      if (/^✔ Сырьё/.test(t)) { const note = t.replace(/\s*Нажмите «Проверить шаблон»\.?/, ""); say("«Весь день»: сырьё готово, перехожу к карточкам…", "ok"); await sleep(800); await startFill(note); }
+      if (/^✔ Сырьё/.test(t)) { const note = t.replace(/\s*Нажмите «Проверить шаблон»\.?/, ""); say("«Весь день»: сырьё готово, перехожу к карточкам…", "ok"); await sleep(300); await startFill(note); }
       else if (box.style.display !== "none" && t) stop("⚠ «Весь день» остановлен после сырья. Исправьте и нажмите «Весь день» ещё раз.");
       else stop("«Весь день» прерван: запись сырья не сохранена. Нажмите «Весь день» ещё раз.");
       return;
@@ -169,7 +169,7 @@
           try { await navigator.clipboard.writeText(text); $("xrepcopy").textContent = "Скопировано ✔"; }
           catch (e) { $("xrepcopy").textContent = "Не удалось скопировать"; }
         };
-        await sleep(600); done.click();
+        await sleep(300); done.click();
         await sleep(1500);
         const m = await waitFor(() => /ошибок:\s*(\d+)/.exec(mhClean(bodyEl.textContent)), 15000);
         const errs = m ? parseInt(m[1], 10) : null;

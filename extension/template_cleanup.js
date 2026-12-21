@@ -280,7 +280,7 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
       let stopped = false;
       say(`${html} <button id="xstop">Стоп</button>`, cls);
       $("xstop").onclick = () => { stopped = true; mhClear(MH_FILL_KEY); say("Остановлено. Очередь сброшена.", "warn"); };
-      await sleep(1500);
+      await sleep(300);
       return !stopped;
     }
     async function stepFill() {

@@ -17,6 +17,7 @@ from .raw_plan import raw_plan
 from .raw_freeze import raw_freeze_plan, raw_freeze_match
 from .backup import router as backup_router, start_scheduler
 from .reminders import router as reminders_router
+from .settings import router as settings_router
 
 app = FastAPI(title="Меркурий-помощник")
 
@@ -58,6 +59,7 @@ app.include_router(diag_router)
 app.include_router(admin_router)
 app.include_router(home_router)
 app.include_router(reminders_router)
+app.include_router(settings_router)
 
 start_scheduler()
 
