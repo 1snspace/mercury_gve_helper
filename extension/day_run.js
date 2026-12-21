@@ -113,6 +113,17 @@
     }
     const list = a => a.map(x => "• " + x).join("\n");
 
+    // Заморозка или парная продукция: по названиям строк «Вырабатываемая продукция» (больше половины «замороженная»)
+    function isFrozenPage() {
+      const ls = readSection("Вырабатываемая продукция");
+      const fr = ls.filter(l => /морож/i.test(l.name)).length;
+      return ls.length > 0 && fr > ls.length / 2;
+    }
+    // Почему отметку автоматически ставить нельзя ("" — можно)
+    const markBlocker = (skipped, errs) => skipped ? "есть пропущенные карточки"
+      : errs == null ? "не удалось прочитать результат проверки транзакции"
+      : errs > 0 ? `в проверке транзакции ошибок: ${errs}` : "";
+
     $("xday").onclick = async () => {
       say("«Весь день»: проверяю акт и транзакцию…");
       const pf = await preflight();
@@ -145,19 +156,44 @@
       if (done && /^✔ Готово/.test(t)) {
         const when = new Date().toLocaleString("ru-RU");
         const cards = t.replace(/^✔ Готово\.?\s*/, "").replace(/\s*Проверить транзакцию\s*$/, "");
-        const text = `Отчёт «Весь день» ${when}\nАкт: ${MH.actLabel}\nСырьё: ${d.raw || "не добавлялось"}\nКарточки: ${cards}`;
+        let text = `Отчёт «Весь день» ${when}\nАкт: ${MH.actLabel}\nСырьё: ${d.raw || "не добавлялось"}\nКарточки: ${cards}`;
         try {
           const log = JSON.parse(localStorage.getItem("mh_day_log") || "[]");
           log.unshift({when, act: MH.actLabel, raw: d.raw || "", cards});
           localStorage.setItem("mh_day_log", JSON.stringify(log.slice(0, 60)));
         } catch (e) {}
         bodyEl.insertAdjacentHTML("beforebegin", `<div class="row" id="xrep"><div class="xrep"><b>Итог дня</b> · ${mhEsc(when)}<br>Акт: ${mhEsc(MH.actLabel)}<br>` +
-          `Сырьё: ${mhEsc(d.raw || "не добавлялось")}<br>Карточки: ${mhEsc(cards)}<br><button id="xrepcopy">Скопировать отчёт</button></div></div>`);
+          `Сырьё: ${mhEsc(d.raw || "не добавлялось")}<br>Карточки: ${mhEsc(cards)}<br><span id="xmark"></span><br><button id="xrepcopy">Скопировать отчёт</button></div></div>`);
         $("xrepcopy").onclick = async () => {
           try { await navigator.clipboard.writeText(text); $("xrepcopy").textContent = "Скопировано ✔"; }
           catch (e) { $("xrepcopy").textContent = "Не удалось скопировать"; }
         };
         await sleep(600); done.click();
+        await sleep(1500);
+        const m = await waitFor(() => /ошибок:\s*(\d+)/.exec(mhClean(bodyEl.textContent)), 15000);
+        const errs = m ? parseInt(m[1], 10) : null;
+        const field = isFrozenPage() ? "frozen" : "slaughtered";
+        const label = field === "frozen" ? "Заморожены" : "Забиты";
+        const mark = async () => {
+          const r = await ask("mark_act", {data: {actId: MH.actId, actScope: MH.actScope, [field]: true}});
+          if (!r || r.error || r.ok === false) throw new Error((r && r.error) || "нет ответа сервиса");
+          return r;
+        };
+        const mk = $("xmark");
+        const showBtn = why => {
+          mk.innerHTML = `⚠ Отметка «${label}» не поставлена: ${mhEsc(why)}. <button id="xmarkbtn">Отметить «${label}»</button>`;
+          text += `\nОтметка «${label}»: не поставлена (${why})`;
+          $("xmarkbtn").onclick = async () => {
+            try { await mark(); mk.innerHTML = `✔ Отметка «${label}» поставлена кнопкой`; }
+            catch (e) { mk.insertAdjacentHTML("beforeend", `<br><span class="error">Не удалось: ${mhEsc(e.message || e)}</span>`); }
+          };
+        };
+        const why = markBlocker(/пропущено:\s*\d+/.test(cards), errs);
+        if (why) showBtn(why);
+        else {
+          try { await mark(); mk.innerHTML = `✔ Отметка «${label}» поставлена автоматически`; text += `\nОтметка «${label}»: поставлена автоматически`; }
+          catch (e) { showBtn("сервис не принял отметку (" + (e.message || e) + ")"); }
+        }
       }
     }
   }
