@@ -102,6 +102,28 @@ async function mhNextPage(tbl) {
   b.click();
   return waitFor(() => { const x = q(MH_LIST); return x && x !== tbl ? x : null; }, 10000);
 }
+// ---- Память использованных записей журнала ----
+// Если подходило несколько записей с одинаковым весом и одна из них пошла в дело (сохранена в сырье целиком),
+// её номер запоминается. При заполнении других транзакций такие записи исключаются из подбора,
+// и выбирается оставшаяся — без остановки на выборе.
+const MH_USED_KEY = "mh_raw_used";
+const MH_USED_DAYS = 45;
+function mhUsed() {
+  let o = {};
+  try { o = JSON.parse(localStorage.getItem(MH_USED_KEY) || "{}") || {}; } catch (e) { o = {}; }
+  const lim = Date.now() - MH_USED_DAYS * 86400000;
+  Object.keys(o).forEach(k => { if ((o[k].t || 0) < lim) delete o[k]; });
+  return o;
+}
+function mhMarkUsed(p) {
+  if (!p || p.id == null || !(p.take >= p.left - 0.05)) return;    // частично взятую запись не исключаем: в ней ещё есть остаток
+  const o = mhUsed();
+  o[String(p.id)] = {t: Date.now(), w: p.take};
+  const keep = Object.keys(o).sort((a, b) => o[b].t - o[a].t).slice(0, 500), out = {};
+  keep.forEach(k => { out[k] = o[k]; });
+  try { localStorage.setItem(MH_USED_KEY, JSON.stringify(out)); } catch (e) {}
+}
+const mhForgetUsed = () => { try { localStorage.removeItem(MH_USED_KEY); } catch (e) {} };
 const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язык", heart: "сердц", liver: "печен", kidney: "почк", valve: "клапан",
   kaltyk: "калтык", head: "голов", hide: "шкур", kamus: "камус", hoof: "копыт", waste: "отход", nonfood_sub: "субпродукты оленьи непищевые"};
 
@@ -413,6 +435,7 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
       if (r.tx !== txPk()) { mhClear(MH_RAWF_KEY); return false; }
       if (r.stage === "search") { mhClear(MH_RAWF_KEY); return false; }
       if (r.stage === "saving" && r.items[r.idx]) r.items[r.idx].status = "done";
+      if ((r.stage === "saving" || r.stage === "savingPart") && r.lastPick) mhMarkUsed(r.lastPick);
       mhClear(MH_RAWF_KEY);
       const done = r.items.filter(i => i.status === "done").length, left = r.items.filter(i => i.status === "todo").length;
       say(left ? `⚠ Сырьё добавлено: ${done} из ${r.items.length}. Остановилось на «${mhEsc((r.items.find(i => i.status !== "done") || {}).title || "")}». Нажмите «Сырьё для заморозки» ещё раз.`
@@ -650,6 +673,7 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
     const step = () => qd.items[qd.idx];
 
     // страница открыта после «Сохранить и добавить еще» — предыдущая позиция добавлена
+    if ((qd.stage === "saving" || qd.stage === "savingPart") && qd.lastPick) { mhMarkUsed(qd.lastPick); qd.lastPick = null; }
     if (qd.stage === "saving") { const prev = step(); if (prev) prev.status = "done"; qd.idx++; delete qd.picks; qd.pi = 0; }
     qd.stage = "search"; save();
 
@@ -671,10 +695,13 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
         }
         const resumed = qd.picks && qd.pi > 0;
         let res = null;
+        const usedMap = mhUsed(), hidden = [];
+        const toData = rs => rs.map(r => ({id: r.id, name: r.name, left: r.left, date: r.date, stamp: r.stamp}));
         for (let pg = 0; pg < 30; pg++) {
           rows = parseRows(tbl);
-          res = resumed ? {picks: qd.picks} : await ask("raw_freeze_match", {data: {actId: qd.actId, actScope: qd.actScope, need: it,
-            rows: rows.map(r => ({id: r.id, name: r.name, left: r.left, date: r.date, stamp: r.stamp}))}});
+          const vis = resumed ? rows : rows.filter(r => !usedMap[String(r.id)]);
+          rows.filter(r => usedMap[String(r.id)] && !hidden.some(h => h.id === r.id)).forEach(r => { if (!resumed) hidden.push(r); });
+          res = resumed ? {picks: qd.picks} : await ask("raw_freeze_match", {data: {actId: qd.actId, actScope: qd.actScope, need: it, rows: toData(vis)}});
           guard();
           if (!res || res.error) { fail(res ? res.error : "нет ответа сервиса"); return; }
           const found = res.picks.length && (!resumed || rows.some(r => r.id === res.picks[0].id));
@@ -685,12 +712,22 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
           tbl = nxt;
           say(`(${qd.idx + 1}/${qd.items.length}) ${mhEsc(it.title)}: ищу на следующей странице списка…${stopBtn}`); arm();
         }
+        let usedNote = "";
+        const hiddenHere = hidden.filter(r => r.tr && r.tr.isConnected);     // кликать можно только по строкам текущей страницы
+        if (!resumed && !res.picks.length && !(res.candidates || []).length && hiddenHere.length) {
+          const again = await ask("raw_freeze_match", {data: {actId: qd.actId, actScope: qd.actScope, need: it, rows: toData(hiddenHere)}});
+          guard();
+          if (again && !again.error && (again.picks.length || (again.candidates || []).length)) {
+            res = again; rows = hiddenHere.slice(); usedNote = " (запись уже использовалась ранее — проверьте, что она свободна)";
+          }
+        } else if (hidden.length && !resumed) usedNote = ` (исключено ранее использованных записей: ${hidden.length})`;
         if (!res.picks.length) {
-          say(`⚠ ${mhEsc(it.title)}: ${mhEsc(res.why)}.`, "warn");
+          say(`⚠ ${mhEsc(it.title)}: ${mhEsc(res.why)}.${mhEsc(usedNote)}`, "warn");
           const cands = (res.candidates || []).map(c => rows.find(r => r.id === c.id)).filter(Boolean);
           list.innerHTML = cands.length ? cands.map((r, i) => `<div class="line"><button data-i="${i}">Выбрать</button> <b>№ ${mhEsc(r.id)}</b> · ${mhEsc(r.name)} · ${mhEsc(r.leftText)} · ${mhEsc(r.date)} · ${mhEsc(r.stamp)}</div>`).join("")
             : '<div class="line muted">Подходящих записей нет. Пропустите позицию или добавьте вручную.</div>';
-          list.innerHTML += '<div class="line"><button id="rskip">Пропустить позицию</button></div>';
+          list.innerHTML += '<div class="line"><button id="rskip">Пропустить позицию</button> <button id="rforget" title="Стереть память о ранее использованных записях">Забыть использованные записи</button></div>';
+          $("rforget").onclick = () => { mhForgetUsed(); $("rforget").textContent = "Забыто ✔"; };
           const choice = await new Promise(resolve => {
             list.querySelectorAll("button[data-i]").forEach(b => { b.onclick = () => resolve({pick: cands[+b.dataset.i]}); });
             $("rskip").onclick = () => resolve({skip: true});
@@ -702,7 +739,7 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
         qd.picks = res.picks; qd.pi = resumed ? qd.pi : 0;
         const pick = qd.picks[qd.pi], row = rows.find(r => r.id === pick.id);
         if (!row) { fail("запись исчезла из списка"); return; }
-        say(`Выбрана запись: ${mhEsc(row.name)}, ${mhEsc(row.leftText)}. Заполняю…${stopBtn}`); arm();
+        say(`Выбрана запись <b>№ ${mhEsc(row.id)}</b>: ${mhEsc(row.name)}, ${mhEsc(row.leftText)}.${mhEsc(usedNote)} Заполняю…${stopBtn}`); arm();
         row.tr.click();
         const w = await waitFor(() => q("#input-weight"), 12000);
         guard();
@@ -711,6 +748,7 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
         const last = qd.idx === qd.items.length - 1 && qd.pi === qd.picks.length - 1;
         say(`✔ ${mhEsc(it.title)}: объём ${mhFmt(pick.take)}. Сохраняю через 2 сек…${stopBtn}`, "ok"); arm();
         await sleep(2000); guard();
+        qd.lastPick = {id: pick.id, left: pick.left, take: pick.take};
         qd.stage = "saving"; if (qd.pi < qd.picks.length - 1) { qd.pi++; qd.stage = "savingPart"; } save();
         const action = last ? "addVetDocument" : "addNextVetDocument";
         const btn = [...document.querySelectorAll("button.positive")].find(b => (b.getAttribute("onclick") || "").includes(`"${action}"`) || (b.getAttribute("onclick") || "").includes(`&quot;${action}&quot;`));

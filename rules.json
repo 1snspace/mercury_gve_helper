@@ -30,7 +30,9 @@
   },
   "sack_kg": {
     "lo": 15,
-    "hi": 25
+    "hi": 25,
+    "per": 20,
+    "kamus_per": 50
   },
   "packaging": {
     "fresh": {
@@ -175,60 +177,107 @@
     ]
   },
   "act_editor": {
-    "mode": "percent",
     "camus_per_head": "4",
     "round_digits": "1",
     "k_default": "2.5",
-    "offset": {
-      "head_p": "6",
-      "head_f": "5",
-      "skin_p": "8",
-      "skin_f": "7",
-      "hooves_minus": "2",
-      "waste_minus": "5"
-    },
     "k": {
       "antipauta": {
         "meat": "3",
-        "sub": "3",
-        "head": "",
-        "skin": "",
-        "hooves": "",
-        "waste": ""
+        "sub": "3"
       },
       "tazovsky": {
         "meat": "",
-        "sub": "",
-        "head": "",
-        "skin": "",
-        "hooves": "",
-        "waste": ""
+        "sub": ""
       },
       "gyda": {
         "meat": "",
-        "sub": "",
-        "head": "",
-        "skin": "",
-        "hooves": "",
-        "waste": ""
+        "sub": ""
       }
     },
-    "norms": {
-      "head": {
-        "adult": "6",
-        "calf": "3,5"
+    "owner_max": 15,
+    "owner_high": 10,
+    "tolerance": "",
+    "other": {
+      "antipauta": {
+        "head": {
+          "adult": 5.2,
+          "calf": "",
+          "pct": 3
+        },
+        "skin": {
+          "adult": 7.5,
+          "calf": "",
+          "pct": 3
+        },
+        "ovod": {
+          "adult": 7.8,
+          "calf": "",
+          "pct": 3
+        },
+        "hooves": {
+          "adult": 0.23,
+          "calf": "",
+          "pct": 3
+        },
+        "waste": {
+          "adult": 10.2,
+          "calf": "",
+          "pct": 3
+        }
       },
-      "skin": {
-        "adult": "7,8",
-        "calf": "8"
+      "tazovsky": {
+        "head": {
+          "adult": 5.2,
+          "calf": "",
+          "pct": 2.5
+        },
+        "skin": {
+          "adult": 7.8,
+          "calf": "",
+          "pct": 2.5
+        },
+        "ovod": {
+          "adult": 7.8,
+          "calf": "",
+          "pct": 2.5
+        },
+        "hooves": {
+          "adult": 0.5,
+          "calf": "",
+          "pct": 2.5
+        },
+        "waste": {
+          "adult": 12.6,
+          "calf": "",
+          "pct": 2.5
+        }
       },
-      "hooves": {
-        "adult": "0,23",
-        "calf": "0,19"
-      },
-      "waste": {
-        "adult": "12",
-        "calf": "9,8"
+      "gyda": {
+        "head": {
+          "adult": 5.2,
+          "calf": "",
+          "pct": 2.5
+        },
+        "skin": {
+          "adult": 7.8,
+          "calf": "",
+          "pct": 2.5
+        },
+        "ovod": {
+          "adult": 7.8,
+          "calf": "",
+          "pct": 2.5
+        },
+        "hooves": {
+          "adult": 0.5,
+          "calf": "",
+          "pct": 2.5
+        },
+        "waste": {
+          "adult": 12.6,
+          "calf": "",
+          "pct": 2.5
+        }
       }
     }
   }

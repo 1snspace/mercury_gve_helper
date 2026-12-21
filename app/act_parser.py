@@ -358,6 +358,11 @@ def parse_act(path, filename="", date_override=None, point_override=None, only_s
     _apply_frozen_fallback(scopes, notes)
     if not scopes:
         raise ValueError("В акте не найдено ни одного владельца с данными")
+    try:                                    # мягкие замечания: показываются первыми и никогда не мешают загрузке
+        from . import act_checks
+        notes[:0] = act_checks.soft_notes(path, scopes, _canon)
+    except Exception:
+        pass
     default = TOTAL if TOTAL in scopes else next(iter(scopes))
     return {"point": point, "date": act_date.isoformat(), "number": number, "owners": owner_names,
             "scopes": scopes, "default_scope": default, "notes": notes,

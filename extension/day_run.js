@@ -65,9 +65,64 @@
       stop("⚠ «Весь день» остановлен на живых животных: " + mhEsc(txt()));
     }
 
+    // ---- проверка акта и транзакции перед запуском ----
+    const LINE = /^(.+?)\s+-\s+(\d[\d\s\u00a0]*(?:[.,]\d+)?)\s*(кг|шт)\.?$/i;
+    const toNum = s => parseFloat(String(s).replace(/[\s\u00a0]/g, "").replace(",", "."));
+    function readSection(titlePart) {
+      const h = [...document.querySelectorAll("h4.fieldSetTitle")].find(x => mhClean(x.textContent).includes(titlePart));
+      const out = [], tbl = h && h.nextElementSibling;
+      if (!tbl) return out;
+      for (const td of tbl.querySelectorAll("td")) {
+        if (td.querySelector("table")) continue;
+        const first = (td.innerText || "").split("\n").map(mhClean).find(x => x);
+        const m = first && first.match(LINE);
+        if (m) out.push({name: m[1], volume: toNum(m[2]), unit: m[3].toLowerCase()});
+      }
+      return out;
+    }
+    async function preflight() {
+      const errors = [], warns = [], info = [];
+      if (!MH.actId) { errors.push("Акт не выбран. Нажмите значок расширения вверху браузера, выберите убойник и акт."); return {errors, warns, info}; }
+      const lines = readSection("Вырабатываемая продукция"), rawLines = readSection("Сырье");
+      if (!lines.length) { errors.push("В транзакции нет строк вырабатываемой продукции."); return {errors, warns, info}; }
+      const ea = [...document.querySelectorAll("a")].find(a => /showEnterpriseAjax/.test(a.getAttribute("href") || ""));
+      const ex = await ask("template_extras", {data: {enterprise: ea ? ea.textContent.trim() : "", actId: MH.actId, actScope: MH.actScope,
+        point: MH.point, lines}});
+      if (!ex || ex.error) { errors.push("Сервис не ответил по акту: " + (ex ? ex.error : "нет ответа (запущен ли сервис?)")); return {errors, warns, info}; }
+      (ex.warnings || []).forEach(w => warns.push(w));
+      const extras = ex.extras || [];
+      if (extras.length) info.push(`Лишних строк (нет в акте): ${extras.length} — ${extras.map(e => e.name).join("; ")}. Они будут удалены при заполнении карточек.`);
+      if ((ex.missing || []).length) warns.push("Есть в акте, но нет в транзакции: " + ex.missing.join("; "));
+      const rf = await ask("raw_freeze_plan", {data: {actId: MH.actId, actScope: MH.actScope, lines, rawLines}});
+      if (!rf || rf.error) { warns.push("Сырьё: " + (rf ? rf.error : "нет ответа")); }
+      else if (rf.frozen) {
+        const todo = (rf.needs || []).filter(n => !n.have);
+        if (!(rf.needs || []).length) warns.push("Сырьё для заморозки: в акте нет значений.");
+        (rf.needs || []).filter(n => !n.volume).forEach(n => warns.push(`Сырьё «${n.title}»: в акте нет объёма.`));
+        info.push(todo.length ? `Сырьё для заморозки: добавить ${todo.length} из ${(rf.needs || []).length} (записи журнала за ${rf.date}).` : "Сырьё для заморозки уже добавлено.");
+      } else {
+        const rp = await ask("raw_plan", {data: {actId: MH.actId, actScope: MH.actScope}});
+        if (!rp || rp.error) warns.push("Живые животные: " + (rp ? rp.error : "нет ответа"));
+        else {
+          if (rp.heads == null) warns.push("В акте нет числа голов: сырьё придётся добавить вручную.");
+          else info.push(`Живые животные: ${rp.heads} голов, владелец ${rp.owner || "не указан"}. Вес и сохранение вводите вы.`);
+          if (!rp.owner) warns.push("В акте не указан владелец животных.");
+        }
+      }
+      return {errors, warns, info};
+    }
+    const list = a => a.map(x => "• " + x).join("\n");
+
     $("xday").onclick = async () => {
-      if (!MH.actId) { say("⚠ Акт не выбран. Нажмите значок расширения вверху браузера, выберите убойник и акт.", "warn"); return; }
-      if (!confirm("«Весь день»: добавить сырьё и заполнить все карточки по акту «" + MH.actLabel + "»?\n\nТранзакцию скрипт не оформляет.")) return;
+      say("«Весь день»: проверяю акт и транзакцию…");
+      const pf = await preflight();
+      if (pf.errors.length) { say("✖ " + pf.errors.map(mhEsc).join("<br>✖ "), "error"); return; }
+      box.innerHTML = `<div class="xhead info">Проверка перед запуском: акт <b>${mhEsc(MH.actLabel)}</b></div>` +
+        pf.info.map(x => `<div class="xl ok">✔ ${mhEsc(x)}</div>`).join("") + pf.warns.map(x => `<div class="xl warn">⚠ ${mhEsc(x)}</div>`).join("");
+      const msg = "«Весь день» по акту «" + MH.actLabel + "»:\n\n" + (pf.info.length ? list(pf.info) + "\n\n" : "") +
+        (pf.warns.length ? "Обратите внимание:\n" + list(pf.warns) + "\n\n" : "Замечаний нет.\n\n") +
+        "Добавить сырьё и заполнить все карточки? Транзакцию скрипт не оформляет.";
+      if (!confirm(msg)) return;
       mhClear(MH_SAVED_KEY);
       await rawStep();
     };
