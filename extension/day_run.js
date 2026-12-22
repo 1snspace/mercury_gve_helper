@@ -26,8 +26,8 @@
     const say = (html, cls) => { box.innerHTML = `<div class="xhead ${cls || "info"}">${html}</div>`; box.style.display = ""; bodyEl.style.display = "none"; };
     const day = () => { const d = mhLoad(DAY_KEY); return d && d.tx === tx() && Date.now() - d.t < TTL ? d : null; };
     const setDay = (stage, raw) => mhSave(DAY_KEY, {tx: tx(), stage, t: Date.now(), raw: raw || (day() || {}).raw || ""});
-    const beep = kind => { try { ask("sound", {kind}); } catch (e) {} };     // звук делает фоновая страница расширения
-    const stop = (html, cls) => { beep("error"); mhClear(DAY_KEY); box.insertAdjacentHTML("beforeend", `<div class="xhead ${cls || "warn"}">${html}</div>`); box.style.display = ""; bodyEl.style.display = "none"; };
+    const beep = mhBeep;     // сигнал: error_watch.js -> фоновая страница расширения
+    const stop = (html, cls) => { beep("error"); mhEndRun(); mhClear(DAY_KEY); box.insertAdjacentHTML("beforeend", `<div class="xhead ${cls || "warn"}">${html}</div>`); box.style.display = ""; bodyEl.style.display = "none"; };
 
     root.appendChild(Object.assign(document.createElement("style"), {textContent:
       "#xday{display:block;width:calc(100% - 4px);box-sizing:border-box;margin:6px 0 8px;padding:10px 14px;font:bold 16px Arial,sans-serif;letter-spacing:.5px;" +
@@ -136,6 +136,7 @@
         "Добавить сырьё и заполнить все карточки? Транзакцию скрипт не оформляет.";
       if (!confirm(msg)) return;
       mhClear(MH_SAVED_KEY);
+      mhMarkRun();
       await rawStep();
     };
 
@@ -195,8 +196,9 @@
           try { await mark(); mk.innerHTML = `✔ Отметка «${label}» поставлена автоматически`; text += `\nОтметка «${label}»: поставлена автоматически`; beep("done"); }
           catch (e) { showBtn("сервис не принял отметку (" + (e.message || e) + ")"); beep("error"); }
         }
+        mhEndRun();
       } else {
-        beep("error");      // очередь карточек остановилась с ошибкой: итог «Готово» не получен
+        beep("error"); mhEndRun();      // очередь карточек остановилась с ошибкой: итог «Готово» не получен
       }
     }
   }

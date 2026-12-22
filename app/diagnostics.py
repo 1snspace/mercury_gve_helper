@@ -194,6 +194,8 @@ def _all_paths(app):
 
 
 def _sounds():
+    import time
+    from . import settings
     folder = os.path.join(ROOT, "extension", "sounds")
     found = {}
     for kind in ("done", "error"):
@@ -203,8 +205,18 @@ def _sounds():
                 break
     names = {"done": "готово", "error": "ошибка"}
     detail = "; ".join(f"{names[k]}: {found.get(k, 'встроенный сигнал')}" for k in ("done", "error"))
-    return [_r("Звуковые сигналы", OK, detail,
-               "Свои звуки: файлы done.mp3 и error.mp3 в extension/sounds/ (см. README в этой папке)" if not found else "")]
+    out = [_r("Звуковые сигналы", OK, detail,
+              "Свои звуки: файлы done.mp3 и error.mp3 в extension/sounds/ (см. README в этой папке)" if not found else "")]
+    cfg = settings.load()
+    seen = settings.SEEN
+    if seen["t"]:
+        ago = int(time.time() - seen["t"])
+        ago_s = f"{ago} с назад" if ago < 120 else f"{ago // 60} мин назад"
+        out.append(_r("Звук: настройка", OK, f"на сервере звук {'включён' if cfg['sound'] else 'выключен'}; расширение читало её {ago_s}"))
+    else:
+        out.append(_r("Звук: настройка", WARN, f"на сервере звук {'включён' if cfg['sound'] else 'выключен'}; расширение её ещё не запрашивало",
+                      "Расширение подаёт сигнал только после прогона. Если выключенный звук всё равно играет, в браузере старая версия расширения: обновите его"))
+    return out
 
 
 def _routes(app):

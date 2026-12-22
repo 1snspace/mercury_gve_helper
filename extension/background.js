@@ -29,7 +29,7 @@ async function ensureOffscreen() {
 async function playSound(kind) {
   // Включено ли звучание, решает кнопка «Звук» на странице сервиса (/admin); если сервис недоступен, звук включён
   try {
-    const st = await call("/api/settings");
+    const st = await call("/api/settings", {cache: "no-store", headers: {"X-Ext": "1"}});
     if (st && st.sound === false) return {ok: true, muted: true};
   } catch (e) {}
   await ensureOffscreen();

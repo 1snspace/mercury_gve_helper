@@ -21,3 +21,8 @@ data/*.db-shm
 *.tmp
 backup/
 app_backup/
+
+data/backup_config.json
+data/settings.json
+/C:*
+

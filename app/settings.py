@@ -7,6 +7,7 @@
 """
 import json
 import threading
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -16,6 +17,7 @@ from . import act_store
 router = APIRouter()
 DEFAULTS = {"sound": True}
 _lock = threading.Lock()
+SEEN = {"t": 0.0, "sound": None}          # когда расширение в последний раз спрашивало настройку
 
 
 def _path():
@@ -46,8 +48,11 @@ def save(**changes):
 
 
 @router.get("/api/settings")
-def api_settings():
-    return JSONResponse(load())
+def api_settings(request: Request):
+    cfg = load()
+    if request.headers.get("x-ext") == "1":        # запрос от расширения (не от страницы /admin)
+        SEEN["t"], SEEN["sound"] = time.time(), cfg["sound"]
+    return JSONResponse(cfg)
 
 
 @router.post("/admin/api/settings")
@@ -72,9 +77,13 @@ BOX = r"""
     g.gain.setValueAtTime(0.2,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.14);o.start(t);o.stop(t+0.15);t+=0.14});}catch(e){}
  }
  window.toggleSound=async function(){
-  const want=!ON;
-  const r=await (await fetch('/admin/api/settings',{method:'POST',headers:{'X-Helper':'1','Content-Type':'application/json'},body:JSON.stringify({sound:want})})).json();
-  if(r.ok){ON=r.sound;paint();if(ON)preview()}
+  const b=document.getElementById('sndBtn'),want=!ON;
+  try{
+   const resp=await fetch('/admin/api/settings',{method:'POST',headers:{'X-Helper':'1','Content-Type':'application/json'},body:JSON.stringify({sound:want})});
+   const r=await resp.json();
+   if(!resp.ok||!r.ok)throw new Error(r.error||('код '+resp.status));
+   ON=r.sound;paint();if(ON)preview();
+  }catch(e){b.textContent='⚠ Не удалось: '+e.message;b.style.color='#c62828'}
  };
  (async()=>{try{ON=(await (await fetch('/api/settings')).json()).sound!==false}catch(e){}paint()})();
 })();
