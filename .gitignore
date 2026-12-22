@@ -1,4 +1,4 @@
-# окружение и кэши
+﻿# окружение и кэши
 .venv/
 __pycache__/
 *.pyc
@@ -25,4 +25,6 @@ app_backup/
 data/backup_config.json
 data/settings.json
 /C:*
+
+data/backups/
 

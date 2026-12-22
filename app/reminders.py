@@ -1,4 +1,4 @@
-"""Напоминания на странице сервиса (/admin): незакрытые дни, копии базы, версия расширения.
+"""Напоминания на странице сервиса (/admin): незакрытые дни, версия расширения.
 
 Подключение в ext_api.py (рядом с остальными роутерами):
     from .reminders import router as reminders_router
@@ -12,13 +12,12 @@ import time
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from . import backup, statuses
+from . import statuses
 
 router = APIRouter()
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT = {"version": "", "seen": 0.0}          # версия расширения, о которой оно само сообщило сервису
 MAX_DAYS = 8                                # сколько незакрытых дней показывать списком
-BACKUP_MAX_HOURS = 26
 LEVEL_ORDER = {"bad": 0, "warn": 1, "info": 2}
 
 
@@ -67,23 +66,6 @@ def collect(today=None, now=None):
     if cur:
         items.append({"id": "today", "level": "info", "title": "Сегодняшний день ещё не закрыт",
                       "lines": [_day_line(d) for d in cur], "more": 0})
-
-    st = backup.status()
-    if not st["items"]:
-        items.append({"id": "backup", "level": "warn", "title": "Копий базы ещё нет",
-                      "lines": ["Нажмите «Копии» → «Копия сейчас». Дальше копии создаются сами."], "more": 0})
-    else:
-        age_h = (now - datetime.datetime.fromisoformat(st["newest"])).total_seconds() / 3600
-        if age_h > BACKUP_MAX_HOURS:
-            items.append({"id": "backup", "level": "warn",
-                          "title": f"Последняя копия базы старше суток ({st['items'][0]['when']})",
-                          "lines": ["Копии создаются, пока сервис запущен. Запустите его или нажмите «Копии» → «Копия сейчас»."],
-                          "more": 0})
-    if st["extra_dir"] and not st["extra_ok"]:
-        items.append({"id": "extra", "level": "bad", "title": "Папка Google Диска для копий недоступна",
-                      "lines": [st["extra_dir"], "Проверьте, что папка существует и Google Диск запущен."], "more": 0})
-    elif st["last_error"]:
-        items.append({"id": "bkerr", "level": "warn", "title": "Копия не сделана", "lines": [st["last_error"]], "more": 0})
 
     disk = disk_extension_version()
     if EXT["version"] and disk and EXT["version"] != disk:

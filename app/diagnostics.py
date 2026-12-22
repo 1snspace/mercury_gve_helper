@@ -262,28 +262,6 @@ def _report():
     return [_r("Отчёт для бухгалтера", OK, f"собирается на тестовых данных; листы: {', '.join(wb.sheetnames)}; {len(data) // 1024} КБ")]
 
 
-def _backups():
-    import datetime
-    from . import backup
-    st = backup.status()
-    out = []
-    if not st["items"]:
-        out.append(_r("Копии базы", WARN, "копий ещё нет", "Нажмите «Копии» → «Копия сейчас»; при работе сервиса копия создаётся сама"))
-    else:
-        age = (datetime.datetime.now() - datetime.datetime.fromisoformat(st["newest"])).total_seconds() / 3600
-        out.append(_r("Копии базы", OK if age < 48 else WARN,
-                      f"копий: {len(st['items'])}; последняя {st['items'][0]['when']} ({st['items'][0]['reason']})",
-                      "" if age < 48 else "Последней копии больше 2 суток: проверьте, что сервис работает постоянно"))
-    if not st["extra_dir"]:
-        out.append(_r("Копия на Google Диск", WARN, "вторая папка не задана", "Кнопка «Копии» → укажите папку Google Диска для компьютера"))
-    elif not st["extra_ok"]:
-        out.append(_r("Копия на Google Диск", FAIL, f"папка недоступна: {st['extra_dir']}", "Проверьте, что Google Диск запущен и диск подключён"))
-    else:
-        out.append(_r("Копия на Google Диск", WARN if st["last_error"] else OK,
-                      f"{st['extra_dir']}; копий там: {st['extra_count']}" + (f"; {st['last_error']}" if st["last_error"] else "")))
-    return out
-
-
 def _hygiene():
     junk = [f"app/{f}" for f in os.listdir(APP_DIR) if f.endswith((".bak", ".orig", ".tmp"))]
     for f in ("diag2.py",):
@@ -298,7 +276,7 @@ def run_checks(app=None):
     out = []
     for name, fn in (("Сервис", _service), ("База", _database), ("Правила", _rules), ("Файлы", _files),
                      ("Расширение", _extension), ("Звуки", _sounds), ("Адреса", lambda: _routes(app)), ("Программа", _modules),
-                     ("Отчёт", _report), ("Копии", _backups), ("Порядок в проекте", _hygiene)):
+                     ("Отчёт", _report), ("Порядок в проекте", _hygiene)):
         out += _guard(name, fn)
     return out
 
@@ -340,11 +318,7 @@ function copyDiag(){
 
 
 def inject(page):
-    """Добавляет на /admin кнопки «Копии» и «Диагностика», их окна и блок напоминаний."""
-    try:
-        from .backup import BUTTON as BK_BUTTON, BOX as BK_BOX
-    except Exception:
-        BK_BUTTON, BK_BOX = "", ""
+    """Добавляет на /admin кнопку «Диагностика», её окно и блок напоминаний."""
     try:
         from .reminders import BOX as REM_BOX
     except Exception:
@@ -353,9 +327,9 @@ def inject(page):
         from .settings import BUTTON as SND_BUTTON, BOX as SND_BOX
     except Exception:
         SND_BUTTON, SND_BOX = "", ""
-    page = page.replace('<span class="svc">', '<span class="svc">' + SND_BUTTON + BK_BUTTON + BUTTON, 1)
+    page = page.replace('<span class="svc">', '<span class="svc">' + SND_BUTTON + BUTTON, 1)
     page = page.replace("<main>", '<main><div id="remBox"></div>', 1)
-    boxes = BK_BOX + BOX + REM_BOX + SND_BOX
+    boxes = BOX + REM_BOX + SND_BOX
     return page.replace("</body>", boxes + "</body>", 1) if "</body>" in page else page + boxes
 
 

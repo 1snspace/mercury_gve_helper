@@ -15,7 +15,6 @@ from .diagnostics import router as diag_router
 from .home import router as home_router
 from .raw_plan import raw_plan
 from .raw_freeze import raw_freeze_plan, raw_freeze_match
-from .backup import router as backup_router, start_scheduler
 from .reminders import router as reminders_router
 from .settings import router as settings_router
 
@@ -54,14 +53,11 @@ STYLE = ("<style>body{font:15px Arial;margin:24px;max-width:1000px}table{border-
          "td,th{border:1px solid #bbb;padding:4px 8px}th{background:#f1e6e2}.n{color:#b26a00}"
          ".err{color:#c62828}button{cursor:pointer}fieldset{margin:12px 0;max-width:640px}</style>")
 
-app.include_router(backup_router)
 app.include_router(diag_router)
 app.include_router(admin_router)
 app.include_router(home_router)
 app.include_router(reminders_router)
 app.include_router(settings_router)
-
-start_scheduler()
 
 
 def _save_upload(file, act_date, point):
