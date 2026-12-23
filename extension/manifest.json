@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Меркурий-помощник",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Сверка карточек и шаблонов Меркурия с актами убоя",
   "icons": {
     "16": "icons/icon128.png",
@@ -53,6 +53,7 @@
         "content.js",
         "template_cleanup.js",
         "error_watch.js",
+        "day_logic.js",
         "day_run.js"
       ],
       "run_at": "document_idle"

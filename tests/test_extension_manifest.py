@@ -29,8 +29,8 @@ def test_shared_functions_are_defined_before_they_are_used():
     """Скрипты расширения делят одну область видимости: функция должна быть объявлена в файле, который подключён раньше."""
     order = _manifest()["content_scripts"][-1]["js"]
     text = {name: (EXT / name).read_text(encoding="utf-8") for name in order}
-    name, fn = "error_watch.js", "mhBeep"
-    assert re.search(rf"function\s+{fn}\b", text[name]), f"{fn} не объявлена в {name}"
-    for user in order:
-        if user != name and re.search(rf"\b{fn}\(", text[user]):
-            assert order.index(name) < order.index(user), f"{name} должен подключаться раньше {user}"
+    for name, fn in (("error_watch.js", "mhBeep"), ("day_logic.js", "mhDayParseLine"), ("day_logic.js", "mhDayMarkBlocker")):
+        assert re.search(rf"function\s+{fn}\b", text[name]), f"{fn} не объявлена в {name}"
+        for user in order:
+            if user != name and re.search(rf"\b{fn}\(", text[user]):
+                assert order.index(name) < order.index(user), f"{name} должен подключаться раньше {user}"
