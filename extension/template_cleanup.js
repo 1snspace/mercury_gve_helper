@@ -84,7 +84,8 @@ async function mhRunSearch(o) {
     if (loupe) { loupe.click(); tbl = await waitFor(fresh, 6000); }
   }
   if (!tbl) throw new Error("список записей не обновился");
-  return mhEnsure100(tbl);
+  await mhEnsure100(tbl);
+  return (await mhRawStableTable(() => q(MH_LIST), {expectDate: o.date || ""})) || tbl;
 }
 async function mhEnsure100(tbl) {
   const sel = q("#rows");
@@ -600,9 +601,17 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
     };
     const choose = async (row, heads) => {
       say(`Открываю запись ${mhEsc(row.owner)} (${mhEsc(row.leftText)})…`);
-      row.tr.click();
-      const w = await waitFor(() => q("#input-weight") && q("#animal-total-weight") ? q("#input-weight") : null, 12000);
-      if (!w) { fail("форма записи не открылась"); return; }
+      const w = await mhRawOpenRow(row.id, {findRow: id => mhRawFindRow(id, document, MH_LIST), runInPage, waitFor,
+        formReady: () => (q("#input-weight") && q("#animal-total-weight") ? q("#input-weight") : null)});
+      if (!w) {
+        if (mhRawHeal(qd, 0)) {
+          mhSave(MH_RAW_KEY, qd);
+          say(`⟳ Форма записи не открылась. Обновляю страницу и повторяю (${qd.heal.n} из ${MH_RAW_HEAL_MAX})…`, "warn");
+          setTimeout(() => location.reload(), 700);
+          return;
+        }
+        fail("форма записи не открылась (три попытки)"); return;
+      }
       const listed = document.querySelectorAll("#tbodyAnimalList tr").length;
       let msg = "";
       if (listed) {
@@ -671,6 +680,13 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
         leftText: cell(1), date, stamp: cell(5), tr};
     };
     const step = () => qd.items[qd.idx];
+    const heal = why => {          // то, что раньше делали вручную: обновить страницу и повторить позицию (не больше MH_RAW_HEAL_MAX раз)
+      if (!mhRawHeal(qd, qd.idx)) return false;
+      save();
+      say(`⟳ ${mhEsc(why)}. Обновляю страницу и повторяю (${qd.heal.n} из ${MH_RAW_HEAL_MAX})…`, "warn");
+      setTimeout(() => location.reload(), 700);
+      return true;
+    };
 
     // страница открыта после «Сохранить и добавить еще» — предыдущая позиция добавлена
     if ((qd.stage === "saving" || qd.stage === "savingPart") && qd.lastPick) { mhMarkUsed(qd.lastPick); qd.lastPick = null; }
@@ -714,15 +730,16 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
         }
         let usedNote = "";
         const hiddenHere = hidden.filter(r => r.tr && r.tr.isConnected);     // кликать можно только по строкам текущей страницы
-        if (!resumed && !res.picks.length && !(res.candidates || []).length && hiddenHere.length) {
+        if (!resumed && !res.picks.length && !/несколько/.test(res.why || "") && hiddenHere.length) {
           const again = await ask("raw_freeze_match", {data: {actId: qd.actId, actScope: qd.actScope, need: it, rows: toData(hiddenHere)}});
           guard();
-          if (again && !again.error && (again.picks.length || (again.candidates || []).length)) {
+          if (again && !again.error && (again.picks.length || /несколько/.test(again.why || ""))) {
             res = again; rows = hiddenHere.slice(); usedNote = " (запись уже использовалась ранее — проверьте, что она свободна)";
           }
         } else if (hidden.length && !resumed) usedNote = ` (исключено ранее использованных записей: ${hidden.length})`;
         if (!res.picks.length) {
-          say(`⚠ ${mhEsc(it.title)}: ${mhEsc(res.why)}.${mhEsc(usedNote)}`, "warn");
+          if (!/несколько/.test(res.why || "") && heal(res.why || "нет записи с нужным весом")) return;
+          say(`⚠ ${mhEsc(it.title)}: ${mhEsc(res.why)}.${mhEsc(usedNote)}<br><small>${mhEsc(mhRawDiag(rows.map(r => ({left: r.left, date: r.date})), mhFmt(it.volume), qd.date))}</small>`, "warn");
           const cands = (res.candidates || []).map(c => rows.find(r => r.id === c.id)).filter(Boolean);
           list.innerHTML = cands.length ? cands.map((r, i) => `<div class="line"><button data-i="${i}">Выбрать</button> <b>№ ${mhEsc(r.id)}</b> · ${mhEsc(r.name)} · ${mhEsc(r.leftText)} · ${mhEsc(r.date)} · ${mhEsc(r.stamp)}</div>`).join("")
             : '<div class="line muted">Подходящих записей нет. Пропустите позицию или добавьте вручную.</div>';
@@ -738,12 +755,11 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
         }
         qd.picks = res.picks; qd.pi = resumed ? qd.pi : 0;
         const pick = qd.picks[qd.pi], row = rows.find(r => r.id === pick.id);
-        if (!row) { fail("запись исчезла из списка"); return; }
+        if (!row) { if (heal("запись исчезла из списка")) return; fail("запись исчезла из списка"); return; }
         say(`Выбрана запись <b>№ ${mhEsc(row.id)}</b>: ${mhEsc(row.name)}, ${mhEsc(row.leftText)}.${mhEsc(usedNote)} Заполняю…${stopBtn}`); arm();
-        row.tr.click();
-        const w = await waitFor(() => q("#input-weight"), 12000);
+        const w = await mhRawOpenRow(row.id, {findRow: id => mhRawFindRow(id, document, MH_LIST), formReady: () => q("#input-weight"), runInPage, waitFor});
         guard();
-        if (!w) { fail("форма записи не открылась"); return; }
+        if (!w) { if (heal("форма записи не открылась")) return; fail("форма записи не открылась (три попытки)"); return; }
         setVal(w, String(pick.take));
         const last = qd.idx === qd.items.length - 1 && qd.pi === qd.picks.length - 1;
         say(`✔ ${mhEsc(it.title)}: объём ${mhFmt(pick.take)}. Сохраняю через 2 сек…${stopBtn}`, "ok"); arm();
@@ -762,6 +778,11 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
       say("✔ Все позиции обработаны. Возвращаюсь в транзакцию…", "ok");
       await sleep(800);
       location.href = `operatorui?_action=showTransactionForm&transactionPk=${qd.tx}&pageList=&all=true`;
-    } catch (e) { if (!stopped) fail("сбой: " + (e && e.message || e)); }
+    } catch (e) {
+      if (!stopped) {
+        if (/не обновился|не нашёл переключатель/.test(String(e && e.message)) && heal("сбой поиска: " + e.message)) return;
+        fail("сбой: " + (e && e.message || e));
+      }
+    }
   })();
 })();

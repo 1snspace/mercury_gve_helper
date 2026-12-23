@@ -29,7 +29,7 @@ def test_shared_functions_are_defined_before_they_are_used():
     """Скрипты расширения делят одну область видимости: функция должна быть объявлена в файле, который подключён раньше."""
     order = _manifest()["content_scripts"][-1]["js"]
     text = {name: (EXT / name).read_text(encoding="utf-8") for name in order}
-    for name, fn in (("error_watch.js", "mhBeep"), ("day_logic.js", "mhDayParseLine"), ("day_logic.js", "mhDayMarkBlocker")):
+    for name, fn in (("error_watch.js", "mhBeep"), ("day_logic.js", "mhDayParseLine"), ("day_logic.js", "mhDayMarkBlocker"), ("raw_logic.js", "mhRawOpenRow"), ("raw_logic.js", "mhRawStableTable")):
         assert re.search(rf"function\s+{fn}\b", text[name]), f"{fn} не объявлена в {name}"
         for user in order:
             if user != name and re.search(rf"\b{fn}\(", text[user]):
