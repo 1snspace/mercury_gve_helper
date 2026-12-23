@@ -13,6 +13,7 @@ from . import act_store
 from .admin import router as admin_router
 from .diagnostics import router as diag_router
 from .home import router as home_router
+from .science import router as science_router
 from .raw_plan import raw_plan
 from .raw_freeze import raw_freeze_plan, raw_freeze_match
 from .reminders import router as reminders_router
@@ -56,6 +57,7 @@ STYLE = ("<style>body{font:15px Arial;margin:24px;max-width:1000px}table{border-
 app.include_router(diag_router)
 app.include_router(admin_router)
 app.include_router(home_router)
+app.include_router(science_router)
 app.include_router(reminders_router)
 app.include_router(settings_router)
 
