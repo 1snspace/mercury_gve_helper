@@ -24,7 +24,7 @@ ROOT = os.path.dirname(APP_DIR)
 OK, WARN, FAIL = "ok", "warn", "fail"
 
 RULES_KEYS = ["tolerance_kg", "freeze_percent", "freeze_delay_days", "shelf_life", "purpose_by_kind",
-              "purpose_carcass", "packaging", "sack_kg", "labels", "stamp_codes", "notice", "weights"]
+              "purpose_carcass", "packaging", "sack_kg", "labels", "stamp_codes", "notice"]
 REQUIRED_ROUTES = ["/api/ping", "/api/acts", "/api/check_card", "/api/check_template", "/api/template_extras",
                    "/api/expected", "/api/raw_plan", "/api/raw_freeze_plan", "/api/raw_freeze_match",
                    "/admin/api/mark-act", "/admin/api/days", "/admin/api/rules"]
@@ -113,13 +113,6 @@ def _rules():
                       "Часть правил возьмётся по умолчанию; откройте вкладку «Правила» и сохраните разделы"))
     else:
         out.append(_r("Правила rules.json", OK, f"читаются, разделов: {len(data)}"))
-    bad = []
-    for sex in ("male", "female"):
-        for row in (data.get("weights") or {}).get(sex, []):
-            if len(row) != 4 or row[0] > row[1] or row[2] > row[3]:
-                bad.append(f"{sex}: {row}")
-    if bad:
-        out.append(_r("Таблица весов", WARN, "некорректные строки: " + "; ".join(bad[:3]), "Исправьте во вкладке «Правила»"))
     return out
 
 

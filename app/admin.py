@@ -346,10 +346,6 @@ function num(label,path,step){return `<label>${label}<input type="number" step="
 function lst(label,path,hint){return `<label style="width:100%">${label}${hint?' <small>'+hint+'</small>':''}<textarea rows="3" data-path="${path}" data-type="list">${esc((getp(R,path)||[]).join('\n'))}</textarea></label>`}
 function txt(label,path,w){return `<label style="min-width:${w||300}px">${label}<input data-path="${path}" data-type="text" value="${esc(getp(R,path))}"></label>`}
 function sel(label,path,opts){const cur=getp(R,path);return `<tr><td>${label}</td><td><select data-path="${path}" data-type="text">${Object.entries(opts).map(([k,v])=>`<option value="${k}" ${k===cur?'selected':''}>${v}</option>`).join('')}</select></td></tr>`}
-function wRow(r){return '<tr>'+[0,1,2,3].map(i=>`<td><input type="number" value="${esc(r[i])}"></td>`).join('')+`<td style="width:40px"><button type="button" class="sec" onclick="this.closest('tr').remove()">✕</button></td></tr>`}
-function wTable(sex,title){const rows=getp(R,'weights.'+sex)||[];
- return `<h4>${title}</h4><table class="dt" data-w="${sex}"><thead><tr><th>Возраст от, мес.</th><th>до, мес.</th><th>Вес от, кг</th><th>до, кг</th><th></th></tr></thead><tbody>${rows.map(wRow).join('')}</tbody></table><button type="button" class="sec" onclick="addW('${sex}')">+ добавить строку</button>`}
-function addW(s){document.querySelector(`[data-w="${s}"] tbody`).insertAdjacentHTML('beforeend',wRow(['','','','']))}
 function sec(id,title,tg,body){return `<div class="card" id="sec-${id}"><h3>${title} ${tg}</h3>${body}
  <p><button class="primary" onclick="saveSection('${id}')">Сохранить и применить</button><span class="msg" id="msg-${id}"></span></p></div>`}
 function renderForm(){
@@ -382,9 +378,7 @@ function renderForm(){
  sec('labels','Этикетки и клейма',tag(true),
   `<div class="row">${txt('Этикетка: частники, Антипаюта, Гыда','labels.private',360)}${txt('Этикетка: бригады СПК (Тазовский)','labels.spk',360)}</div>
    <div class="row">${txt('Код клейма Антипаюта','stamp_codes.antipauta',200)}${txt('Код клейма Тазовский','stamp_codes.tazovsky',200)}${txt('Код клейма Гыда (пока не задан)','stamp_codes.gyda',200)}</div>`)+
- sec('notice','Примечание для туш',tag(true),`<table class="dt"><tbody>${noticeRows}</tbody></table>`)+
- sec('weights','Веса оленей по бирке',tag(false,'заработает с загрузкой описей'),
-  `<small>Диапазоны веса для расчёта по описи. Границы входят в диапазон, веса целые.</small>${wTable('male','Самцы')}${wTable('female','Самки')}`);
+ sec('notice','Примечание для туш',tag(true),`<table class="dt"><tbody>${noticeRows}</tbody></table>`);
 }
 async function loadRules(){
  R=await (await fetch('/admin/api/rules')).json();
@@ -400,12 +394,6 @@ function collect(scope){
   else if(t==='list')v=el.value.split('\n').map(s=>s.trim()).filter(Boolean);
   else v=el.value.trim();
   setp(out,p,v)});
- scope.querySelectorAll('[data-w]').forEach(tb=>{const rows=[];
-  tb.querySelectorAll('tbody tr').forEach(tr=>{const n=[...tr.querySelectorAll('input')].map(i=>parseInt(i.value,10));
-   if(n.some(x=>!isFinite(x))){errs.push('Пустое поле в таблице весов');return}
-   if(n[0]>n[1]||n[2]>n[3])errs.push('Таблица весов: «от» больше «до» в строке '+n.join(', '));
-   rows.push(n)});
-  setp(out,'weights.'+tb.dataset.w,rows)});
  if(out.freeze_percent&&out.freeze_percent.min>=out.freeze_percent.max)errs.push('Выморозка: минимум должен быть меньше максимума');
  if(out.sack_kg&&!(out.sack_kg.per>0))errs.push('Мешок: вес на один мешок должен быть больше нуля');
  ['tolerance_kg','freeze_delay_days'].forEach(k=>{if(typeof out[k]==='number'&&out[k]<0)errs.push('Значение не может быть отрицательным')});
