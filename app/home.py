@@ -39,6 +39,7 @@ def home_block():
     return (HOME_CSS + "<p id='homeMsg' class='warn'></p>" + f"<div class='hm'>{cards}</div>"
             "<div class='hm-bar'><a class='b' href='/apk'>Отчёт для АПК</a>"
             "<a class='b' href='/sverka'>Отчёт для сверки с бухгалтером</a>"
+            "<a class='b' href='/nauka'>Отчёт для научной работы</a>"
             "<a class='b' href='/acts'>Все загруженные акты</a></div>")
 
 
