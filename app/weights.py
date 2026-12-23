@@ -154,7 +154,7 @@ def parse_age(text):
         n = re.search(r"\d+", t)
         return int(n.group()) if n else 0
     val = float(m.group(1))
-    return int(round(val * 12)) if m.group(2).startswith("год") else int(round(val))
+    return int(round(val * 12)) if m.group(2).startswith(("год", "лет")) else int(round(val))
 
 
 def assign_weights(rows, total_kg=None, totals=None, rng=None):
