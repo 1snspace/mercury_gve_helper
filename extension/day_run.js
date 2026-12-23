@@ -67,8 +67,6 @@
     }
 
     // ---- проверка акта и транзакции перед запуском ----
-    const LINE = /^(.+?)\s+-\s+(\d[\d\s\u00a0]*(?:[.,]\d+)?)\s*(кг|шт)\.?$/i;
-    const toNum = s => parseFloat(String(s).replace(/[\s\u00a0]/g, "").replace(",", "."));
     function readSection(titlePart) {
       const h = [...document.querySelectorAll("h4.fieldSetTitle")].find(x => mhClean(x.textContent).includes(titlePart));
       const out = [], tbl = h && h.nextElementSibling;
@@ -76,8 +74,8 @@
       for (const td of tbl.querySelectorAll("td")) {
         if (td.querySelector("table")) continue;
         const first = (td.innerText || "").split("\n").map(mhClean).find(x => x);
-        const m = first && first.match(LINE);
-        if (m) out.push({name: m[1], volume: toNum(m[2]), unit: m[3].toLowerCase()});
+        const item = first && mhDayParseLine(first);
+        if (item) out.push(item);
       }
       return out;
     }
@@ -90,40 +88,17 @@
       const ex = await ask("template_extras", {data: {enterprise: ea ? ea.textContent.trim() : "", actId: MH.actId, actScope: MH.actScope,
         point: MH.point, lines}});
       if (!ex || ex.error) { errors.push("Сервис не ответил по акту: " + (ex ? ex.error : "нет ответа (запущен ли сервис?)")); return {errors, warns, info}; }
-      (ex.warnings || []).forEach(w => warns.push(w));
-      const extras = ex.extras || [];
-      if (extras.length) info.push(`Лишних строк (нет в акте): ${extras.length} — ${extras.map(e => e.name).join("; ")}. Они будут удалены при заполнении карточек.`);
-      if ((ex.missing || []).length) warns.push("Есть в акте, но нет в транзакции: " + ex.missing.join("; "));
+      const add = m => { warns.push(...m.warns); info.push(...m.info); };
+      add(mhDayExtrasMessages(ex));
       const rf = await ask("raw_freeze_plan", {data: {actId: MH.actId, actScope: MH.actScope, lines, rawLines}});
-      if (!rf || rf.error) { warns.push("Сырьё: " + (rf ? rf.error : "нет ответа")); }
-      else if (rf.frozen) {
-        const todo = (rf.needs || []).filter(n => !n.have);
-        if (!(rf.needs || []).length) warns.push("Сырьё для заморозки: в акте нет значений.");
-        (rf.needs || []).filter(n => !n.volume).forEach(n => warns.push(`Сырьё «${n.title}»: в акте нет объёма.`));
-        info.push(todo.length ? `Сырьё для заморозки: добавить ${todo.length} из ${(rf.needs || []).length} (записи журнала за ${rf.date}).` : "Сырьё для заморозки уже добавлено.");
-      } else {
-        const rp = await ask("raw_plan", {data: {actId: MH.actId, actScope: MH.actScope}});
-        if (!rp || rp.error) warns.push("Живые животные: " + (rp ? rp.error : "нет ответа"));
-        else {
-          if (rp.heads == null) warns.push("В акте нет числа голов: сырьё придётся добавить вручную.");
-          else info.push(`Живые животные: ${rp.heads} голов, владелец ${rp.owner || "не указан"}. Вес и сохранение вводите вы.`);
-          if (!rp.owner) warns.push("В акте не указан владелец животных.");
-        }
-      }
+      const fm = mhDayFreezeMessages(rf);
+      add(fm);
+      if (fm.needLive) add(mhDayLiveMessages(await ask("raw_plan", {data: {actId: MH.actId, actScope: MH.actScope}})));
       return {errors, warns, info};
     }
-    const list = a => a.map(x => "• " + x).join("\n");
 
-    // Заморозка или парная продукция: по названиям строк «Вырабатываемая продукция» (больше половины «замороженная»)
-    function isFrozenPage() {
-      const ls = readSection("Вырабатываемая продукция");
-      const fr = ls.filter(l => /морож/i.test(l.name)).length;
-      return ls.length > 0 && fr > ls.length / 2;
-    }
-    // Почему отметку автоматически ставить нельзя ("" — можно)
-    const markBlocker = (skipped, errs) => skipped ? "есть пропущенные карточки"
-      : errs == null ? "не удалось прочитать результат проверки транзакции"
-      : errs > 0 ? `в проверке транзакции ошибок: ${errs}` : "";
+    // Заморозка или парная продукция: по названиям строк «Вырабатываемая продукция» (mhDayIsFrozen в day_logic.js)
+    const isFrozenPage = () => mhDayIsFrozen(readSection("Вырабатываемая продукция"));
 
     $("xday").onclick = async () => {
       say("«Весь день»: проверяю акт и транзакцию…");
@@ -131,10 +106,7 @@
       if (pf.errors.length) { say("✖ " + pf.errors.map(mhEsc).join("<br>✖ "), "error"); return; }
       box.innerHTML = `<div class="xhead info">Проверка перед запуском: акт <b>${mhEsc(MH.actLabel)}</b></div>` +
         pf.info.map(x => `<div class="xl ok">✔ ${mhEsc(x)}</div>`).join("") + pf.warns.map(x => `<div class="xl warn">⚠ ${mhEsc(x)}</div>`).join("");
-      const msg = "«Весь день» по акту «" + MH.actLabel + "»:\n\n" + (pf.info.length ? list(pf.info) + "\n\n" : "") +
-        (pf.warns.length ? "Обратите внимание:\n" + list(pf.warns) + "\n\n" : "Замечаний нет.\n\n") +
-        "Добавить сырьё и заполнить все карточки? Транзакцию скрипт не оформляет.";
-      if (!confirm(msg)) return;
+      if (!confirm(mhDayConfirmText(MH.actLabel, pf))) return;
       mhClear(MH_SAVED_KEY);
       mhMarkRun();
       await rawStep();
@@ -145,10 +117,9 @@
     if (!d) { mhClear(DAY_KEY); return; }
     await sleep(1200);                                              // init() в template_cleanup.js успевает показать итог возврата
     if (d.stage === "raw") {
-      const t = txt();
-      if (/^✔ Сырьё/.test(t)) { const note = t.replace(/\s*Нажмите «Проверить шаблон»\.?/, ""); say("«Весь день»: сырьё готово, перехожу к карточкам…", "ok"); await sleep(300); await startFill(note); }
-      else if (box.style.display !== "none" && t) stop("⚠ «Весь день» остановлен после сырья. Исправьте и нажмите «Весь день» ещё раз.");
-      else stop("«Весь день» прерван: запись сырья не сохранена. Нажмите «Весь день» ещё раз.");
+      const next = mhDayAfterRaw(txt(), box.style.display !== "none");
+      if (next.action === "fill") { say("«Весь день»: сырьё готово, перехожу к карточкам…", "ok"); await sleep(300); await startFill(next.note); }
+      else stop(next.html);
       return;
     }
     if (d.stage === "fill") {
@@ -157,8 +128,8 @@
       mhClear(DAY_KEY);
       if (done && /^✔ Готово/.test(t)) {
         const when = new Date().toLocaleString("ru-RU");
-        const cards = t.replace(/^✔ Готово\.?\s*/, "").replace(/\s*Проверить транзакцию\s*$/, "");
-        let text = `Отчёт «Весь день» ${when}\nАкт: ${MH.actLabel}\nСырьё: ${d.raw || "не добавлялось"}\nКарточки: ${cards}`;
+        const cards = mhDayCards(t);
+        let text = mhDayReportText({when, label: MH.actLabel, raw: d.raw, cards});
         try {
           const log = JSON.parse(localStorage.getItem("mh_day_log") || "[]");
           log.unshift({when, act: MH.actLabel, raw: d.raw || "", cards});
@@ -172,10 +143,9 @@
         };
         await sleep(300); done.click();
         await sleep(1500);
-        const m = await waitFor(() => /ошибок:\s*(\d+)/.exec(mhClean(bodyEl.textContent)), 15000);
-        const errs = m ? parseInt(m[1], 10) : null;
-        const field = isFrozenPage() ? "frozen" : "slaughtered";
-        const label = field === "frozen" ? "Заморожены" : "Забиты";
+        const found = await waitFor(() => { const n = mhDayErrorCount(mhClean(bodyEl.textContent)); return n == null ? null : {n}; }, 15000);   // объект, а не число: 0 ошибок - тоже результат
+        const errs = found ? found.n : null;
+        const {field, label} = mhDayMarkField(isFrozenPage());
         const mark = async () => {
           const r = await ask("mark_act", {data: {actId: MH.actId, actScope: MH.actScope, [field]: true}});
           if (!r || r.error || r.ok === false) throw new Error((r && r.error) || "нет ответа сервиса");
@@ -190,7 +160,7 @@
             catch (e) { mk.insertAdjacentHTML("beforeend", `<br><span class="error">Не удалось: ${mhEsc(e.message || e)}</span>`); }
           };
         };
-        const why = markBlocker(/пропущено:\s*\d+/.test(cards), errs);
+        const why = mhDayMarkBlocker(mhDayHasSkipped(cards), errs);
         if (why) { showBtn(why); beep("error"); }
         else {
           try { await mark(); mk.innerHTML = `✔ Отметка «${label}» поставлена автоматически`; text += `\nОтметка «${label}»: поставлена автоматически`; beep("done"); }
