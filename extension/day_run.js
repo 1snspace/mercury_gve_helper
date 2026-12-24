@@ -149,6 +149,9 @@
         const mark = async () => {
           const r = await ask("mark_act", {data: {actId: MH.actId, actScope: MH.actScope, [field]: true}});
           if (!r || r.error || r.ok === false) throw new Error((r && r.error) || "нет ответа сервиса");
+          try {          // план дня: какая часть оформлена (парное, пищевая или непищевая заморозка); сбой здесь работу не останавливает
+            await ask("plan_done", {data: {actId: MH.actId, actScope: MH.actScope, lines: readSection("Вырабатываемая продукция"), frozen: isFrozenPage(), tx: tx()}});
+          } catch (e) {}
           return r;
         };
         const mk = $("xmark");
