@@ -1,4 +1,5 @@
 """Страница /plan и обмен с расширением: функции вызываются напрямую (без сервера), проверяется то, что получит браузер и расширение."""
+import asyncio
 import json
 
 import pytest
@@ -78,3 +79,57 @@ def test_plan_json_for_the_next_stage(day):
     assert [(it["owner"], it["part"]) for it in data["items"]] == [("iv", "fresh"), ("br", "fresh"), ("br", "food"), ("br", "nonfood"), ("pr", "fresh")]
     bad = plan.api_plan(day="вчера")
     assert bad.status_code == 400 and "error" in payload(bad)
+
+
+# ---------- названия шаблонов ----------
+
+class FakeRequest:
+    def __init__(self, data):
+        self.data = data
+
+    async def form(self):
+        return self.data
+
+
+def save_templates(data):
+    return asyncio.run(plan.plan_templates_save(FakeRequest(data)))
+
+
+def test_templates_are_saved_and_the_view_is_remembered(day):
+    resp = save_templates({"t_tazovsky_spk_food": "новое пищ", "t_gyda_ooo_fresh": "новое парное", "day": "2026-12-10", "vp": "tazovsky", "vc": "spk"})
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/plan?point=tazovsky&day=2026-12-10&company=spk&saved=1#templates"
+    names = day_plan.template_names()
+    assert names[("tazovsky", "spk", "food")] == "новое пищ" and names[("gyda", "ooo", "fresh")] == "новое парное"
+    page = plan.plan_page(point="tazovsky", day="2026-12-10", company="spk", saved="1")
+    assert "Названия шаблонов сохранены" in page and "value='новое пищ'" in page and "<small>новое пищ</small>" in page
+    assert "Названия шаблонов сохранены" not in plan.plan_page(point="tazovsky", day="2026-12-10", company="spk")
+
+
+def test_template_form_without_view_and_with_junk(day):
+    resp = save_templates({"t_gyda_ooo_food": "x", "day": "вчера", "vp": "x&y", "vc": "<b>", "t_evil_ooo_food": "y", "other": "z"})
+    assert resp.headers["location"] == "/plan?saved=1#templates"
+    assert day_plan.template_names()[("gyda", "ooo", "food")] == "x" and len(day_plan.explicit_marks()) == 0
+    with day_plan._tconn() as c:
+        assert c.execute("SELECT COUNT(*) FROM plan_templates").fetchone()[0] == 1          # чужие поля ничего не записали
+
+
+def test_empty_field_in_the_form_resets_the_name(day):
+    save_templates({"t_gyda_ooo_food": "временное"})
+    save_templates({"t_gyda_ooo_food": ""})
+    assert day_plan.template_names()[("gyda", "ooo", "food")] == "пищ за 08.12"
+
+
+def test_templates_api_for_the_extension(day):
+    day_plan.set_template_names({("tazovsky", "ooo", "nonfood"): "изменённое"})
+    data = payload(plan.api_plan_templates())
+    assert data["rows_per_page"] == 20 and len(data["templates"]) == 12
+    assert [(t["point"], t["company"], t["part"]) for t in data["templates"]][:4] == [
+        ("antipauta", "ooo", "fresh"), ("antipauta", "ooo", "food"), ("antipauta", "ooo", "nonfood"), ("gyda", "ooo", "fresh")]
+    assert {(t["point"], t["company"], t["part"]): t["name"] for t in data["templates"]}[("tazovsky", "ooo", "nonfood")] == "изменённое"
+
+
+def test_plan_json_has_template_names(day):
+    items = payload(plan.api_plan(day="2026-12-10"))["items"]
+    assert [it["template"] for it in items] == ["правильное пример", "свежее за 2026 год", "заморозка пищ 2026 год",
+                                               "заморозка непищ за 2026 год", "Семен всех зарезать"]

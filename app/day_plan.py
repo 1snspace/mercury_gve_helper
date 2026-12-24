@@ -31,6 +31,27 @@ COMPANIES = (("ooo", COMPANY_OOO), ("spk", COMPANY_SPK))
 COMPANY_CODES = tuple(c for c, _ in COMPANIES)
 
 
+# Названия шаблонов Меркурия: убойник + хозяйство + часть. Значения ниже - по умолчанию (на 24.12.2026); менять их можно на странице /plan,
+# изменённые названия хранятся в таблице plan_templates и важнее значений по умолчанию.
+TEMPLATE_GROUPS = (("antipauta", "ooo"), ("gyda", "ooo"), ("tazovsky", "ooo"), ("tazovsky", "spk"))
+TEMPLATE_ROWS_PER_PAGE = 20          # сколько шаблонов показывать на странице списка Меркурия при поиске нужного
+TEMPLATE_NAME_MAX = 200
+DEFAULT_TEMPLATES = {
+    ("antipauta", "ooo", "fresh"): "правильное пример",
+    ("antipauta", "ooo", "food"): "для семы новый заморозка пищ ноя дек 2026",
+    ("antipauta", "ooo", "nonfood"): "для семы заморозка непищ ноя дек 2026",
+    ("gyda", "ooo", "fresh"): "9.12 свежее",
+    ("gyda", "ooo", "food"): "пищ за 08.12",
+    ("gyda", "ooo", "nonfood"): "непищ за 08.12",
+    ("tazovsky", "ooo", "fresh"): "Семен всех зарезать",
+    ("tazovsky", "ooo", "food"): "заморозка пищ за 2026год",
+    ("tazovsky", "ooo", "nonfood"): "заморозка непищ за 2026",
+    ("tazovsky", "spk", "fresh"): "свежее за 2026 год",
+    ("tazovsky", "spk", "food"): "заморозка пищ 2026 год",
+    ("tazovsky", "spk", "nonfood"): "заморозка непищ за 2026 год",
+}
+
+
 def point_rank(point):
     return POINT_ORDER.index(point) if point in POINT_ORDER else len(POINT_ORDER)
 
@@ -49,6 +70,59 @@ def _conn():
     c.execute(SCHEMA)
     c.commit()
     return c
+
+
+TEMPLATE_SCHEMA = """CREATE TABLE IF NOT EXISTS plan_templates(
+    point TEXT NOT NULL, company TEXT NOT NULL, part TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (point, company, part))"""
+
+
+def _tconn():
+    c = act_store._conn()
+    c.execute(TEMPLATE_SCHEMA)
+    c.commit()
+    return c
+
+
+def clean_template_name(value):
+    """Название для точного поиска в Меркурии: без переводов строки и пробелов по краям, не длиннее TEMPLATE_NAME_MAX."""
+    return str(value or "").replace("\r", " ").replace("\n", " ").strip()[:TEMPLATE_NAME_MAX]
+
+
+def template_names():
+    """{(убойник, хозяйство, часть): название}: значения по умолчанию, поверх них - сохранённые."""
+    out = dict(DEFAULT_TEMPLATES)
+    with _tconn() as c:
+        for r in c.execute("SELECT point, company, part, name FROM plan_templates").fetchall():
+            if (r["point"], r["company"], r["part"]) in out and r["name"]:
+                out[(r["point"], r["company"], r["part"])] = r["name"]
+    return out
+
+
+def set_template_names(updates):
+    """updates: {(убойник, хозяйство, часть): название}. Пустое название возвращает значение по умолчанию. Неизвестные ключи пропускаются.
+    -> число принятых изменений."""
+    n = 0
+    with _tconn() as c:
+        for key, value in updates.items():
+            if key not in DEFAULT_TEMPLATES:
+                continue
+            name = clean_template_name(value)
+            if not name or name == DEFAULT_TEMPLATES[key]:
+                c.execute("DELETE FROM plan_templates WHERE point=? AND company=? AND part=?", key)
+            else:
+                c.execute("INSERT INTO plan_templates(point, company, part, name) VALUES(?,?,?,?) "
+                          "ON CONFLICT(point, company, part) DO UPDATE SET name=excluded.name", (*key, name))
+            n += 1
+    return n
+
+
+def template_for(point, company_code, part, templates=None):
+    return (templates or DEFAULT_TEMPLATES).get((point, company_code, part), "")
+
+
+def group_title(point, code):
+    name = act_store.POINT_NAMES.get(point, point)
+    return name if point != "tazovsky" else f"{name} · {dict(COMPANIES)[code]}"
 
 
 def set_done(point, day, owner, part, done=True, tx=""):
@@ -147,7 +221,7 @@ def _resolve(point, day, owner, part, marks, explicit):
     return False, "", ""
 
 
-def build_plan(acts, marks, explicit):
+def build_plan(acts, marks, explicit, templates=None):
     """Очередь транзакций: [{n, point, day, owner, label, part, part_title, positions, kg, pieces, done, source, updated_at, next}]; чистая функция."""
     items = []
     for a in acts:
@@ -161,6 +235,7 @@ def build_plan(acts, marks, explicit):
                 items.append({"n": 0, "act_id": a["id"], "point": a["point"], "point_name": act_store.POINT_NAMES.get(a["point"], a["point"]),
                               "day": a["date"], "owner": o["key"], "label": o["label"], "owner_type": o["owner_type"],
                               "company": company, "company_code": dict((v, k) for k, v in COMPANIES)[company],
+                              "template": template_for(a["point"], dict((v, k) for k, v in COMPANIES)[company], part, templates),
                               "part": part, "part_title": PART_TITLE[part], "positions": need["positions"], "kg": need["kg"],
                               "pieces": need["pieces"], "done": done, "source": source, "updated_at": when, "next": False})
     seen_days = {}
@@ -175,7 +250,7 @@ def build_plan(acts, marks, explicit):
 
 
 def plan(day=None, since=None):
-    return build_plan(collect_acts(day, since), old_marks(), explicit_marks())
+    return build_plan(collect_acts(day, since), old_marks(), explicit_marks(), template_names())
 
 
 def days_summary(items):
@@ -318,7 +393,40 @@ def _tree_html(tree, sel):
     return f"<ul class='tree'>{''.join(out)}</ul>"
 
 
-def page_html(items, tree, sel, style=""):
+def field_name(point, code, part):
+    return f"t_{point}_{code}_{part}"
+
+
+def parse_template_form(form):
+    """Поля формы t_<убойник>_<хозяйство>_<часть> -> {(убойник, хозяйство, часть): название}; чужие поля пропускаются."""
+    out = {}
+    for point, code in TEMPLATE_GROUPS:
+        for part in PART_KEYS:
+            name = field_name(point, code, part)
+            if name in form:
+                out[(point, code, part)] = form[name]
+    return out
+
+
+def _templates_html(templates, sel):
+    head = "".join(f"<th>{_e(t)}</th>" for _, t in PARTS)
+    rows = ""
+    for point, code in TEMPLATE_GROUPS:
+        cells = "".join(
+            f"<td><input name='{field_name(point, code, part)}' value='{_e(template_for(point, code, part, templates))}' "
+            f"maxlength='{TEMPLATE_NAME_MAX}' style='width:100%;box-sizing:border-box'></td>" for part in PART_KEYS)
+        rows += f"<tr><th style='text-align:left'>{_e(group_title(point, code))}</th>{cells}</tr>"
+    return ("<details id='templates' style='margin-top:20px'><summary><b>Шаблоны в Меркурии</b> "
+            "<small>(как называются шаблоны, из которых создаются транзакции)</small></summary>"
+            "<form method='post' action='/plan/templates'>"
+            f"<input type='hidden' name='day' value='{_e(sel['day'])}'><input type='hidden' name='vp' value='{_e(sel['point'])}'>"
+            f"<input type='hidden' name='vc' value='{_e(sel['company'])}'>"
+            "<p>Название должно совпадать с названием шаблона в Меркурии: по нему шаблон ищется на странице «Шаблоны» "
+            f"(на странице показывается по {TEMPLATE_ROWS_PER_PAGE} шаблонов). Пустое поле возвращает название по умолчанию.</p>"
+            f"<table style='width:100%'><tr><th></th>{head}</tr>{rows}</table><p><button>Сохранить названия</button></p></form></details>")
+
+
+def page_html(items, tree, sel, style="", templates=None, saved=False):
     head = f"<!doctype html><meta charset='utf-8'><title>План дня</title>{style}<p><a href='/admin'>← на главную</a></p>"
     if not sel.get("day"):
         return head + "<h1>План дня</h1><p class='err'>Загруженных актов нет.</p>"
@@ -330,8 +438,8 @@ def page_html(items, tree, sel, style=""):
         dict(COMPANIES).get(sel["company"], "")) if x)
     rows = "".join(
         f"<tr class='{'dn' if it['done'] else ('cur' if it['next'] else '')}'><td>{it['n']}</td><td>{_e(it['point_name'])}</td>"
-        f"<td>{_e(it['company'])}</td><td>{_e(it['label'])}</td><td>{_e(it['part_title'])}</td><td>{_need_text(it)}</td>"
-        f"<td>{_status(it)}</td><td>{_action(it, sel)}</td></tr>" for it in shown)
+        f"<td>{_e(it['company'])}</td><td>{_e(it['label'])}</td><td>{_e(it['part_title'])}</td><td><small>{_e(it['template'])}</small></td>"
+        f"<td>{_need_text(it)}</td><td>{_status(it)}</td><td>{_action(it, sel)}</td></tr>" for it in shown)
     css = ("<style>.pl{display:flex;gap:28px;align-items:flex-start}.pl nav{min-width:300px;max-width:340px}ul.tree,ul.tree ul{list-style:none;padding-left:16px;margin:2px 0}"
            "ul.tree{padding-left:0}summary{cursor:pointer;padding:2px 4px}.sel{background:#e0e7ff;border-radius:6px}"
            "tr.dn td{color:#777;background:#f3faf3}tr.cur td{background:#fff3cd}.ok{color:#166534}.nx{color:#92400e}small{color:#777}</style>")
@@ -340,5 +448,6 @@ def page_html(items, tree, sel, style=""):
             f"<p>Готово <b>{cnt['done']}</b> из <b>{cnt['total']}</b>, осталось <b>{cnt['open']}</b> (весь день: {len(day_items)}). "
             "Очередь идёт по порядку: Антипаюта, Гыда, Тазовский; у каждого владельца сначала парное, затем пищевая и непищевая заморозка. "
             "Отметка «готово» ставится сама после «Весь день» (если без пропусков и ошибок) или вручную кнопкой.</p>"
-            f"<table><tr><th>№</th><th>Убойник</th><th>Хозяйство</th><th>Владелец</th><th>Транзакция</th><th>По акту</th><th>Состояние</th><th></th></tr>{rows}</table>"
+            f"<table><tr><th>№</th><th>Убойник</th><th>Хозяйство</th><th>Владелец</th><th>Транзакция</th><th>Шаблон Меркурия</th><th>По акту</th><th>Состояние</th><th></th></tr>{rows}</table>"
+            f"{'<p class=ok>✔ Названия шаблонов сохранены.</p>' if saved else ''}{_templates_html(templates or DEFAULT_TEMPLATES, sel)}"
             "</div></div>")

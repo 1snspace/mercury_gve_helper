@@ -7,7 +7,7 @@
 """
 import datetime
 
-from fastapi import APIRouter, Form
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import day_plan
@@ -24,11 +24,11 @@ def _clean_day(value):
 
 
 @router.get("/plan", response_class=HTMLResponse)
-def plan_page(point: str = "", day: str = "", company: str = ""):
+def plan_page(point: str = "", day: str = "", company: str = "", saved: str = ""):
     items = day_plan.plan()                                  # весь сезон: на тысячу позиций уходит около секунды
     day = _clean_day(day) or ""
     sel = day_plan.resolve_selection(items, point, day, company)
-    return day_plan.page_html(items, day_plan.build_tree(items), sel, STYLE)
+    return day_plan.page_html(items, day_plan.build_tree(items), sel, STYLE, day_plan.template_names(), saved == "1")
 
 
 @router.post("/plan/mark")
@@ -39,6 +39,26 @@ def plan_mark(point: str = Form(""), day: str = Form(""), owner: str = Form(""),
         day_plan.mark_item(point, day, owner, part, done == "1")
     back = day_plan.plan_link(vp if vp in day_plan.POINT_ORDER else "", day, vc if vc in day_plan.COMPANY_CODES else "")
     return RedirectResponse(back, status_code=303)
+
+
+@router.post("/plan/templates")
+async def plan_templates_save(request: Request):
+    """Сохраняет названия шаблонов Меркурия (поля t_<убойник>_<хозяйство>_<часть>) и возвращает на ту же ветку дерева."""
+    form = await request.form()
+    day_plan.set_template_names(day_plan.parse_template_form(form))
+    day = _clean_day(str(form.get("day", ""))) or ""
+    vp, vc = str(form.get("vp", "")), str(form.get("vc", ""))
+    back = day_plan.plan_link(vp if vp in day_plan.POINT_ORDER else "", day, vc if vc in day_plan.COMPANY_CODES else "")
+    return RedirectResponse(back + ("&" if "?" in back else "?") + "saved=1#templates", status_code=303)
+
+
+@router.get("/api/plan_templates")
+def api_plan_templates():
+    """Названия шаблонов для расширения (этап 2: автопереход к следующей транзакции)."""
+    names = day_plan.template_names()
+    rows = [{"point": p, "company": c, "part": part, "name": names[(p, c, part)]}
+            for p, c in day_plan.TEMPLATE_GROUPS for part in day_plan.PART_KEYS]
+    return JSONResponse({"rows_per_page": day_plan.TEMPLATE_ROWS_PER_PAGE, "templates": rows})
 
 
 @router.post("/api/plan_done")

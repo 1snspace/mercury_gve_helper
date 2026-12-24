@@ -280,3 +280,95 @@ def test_page_escapes_names_and_handles_no_acts(db):
     page = dp.page_html(items, dp.build_tree(items), sel_of(items), "")
     assert "&lt;b&gt;Ива&#x27;нов&lt;/b&gt;" in page and "<b>Ива'нов</b>" not in page and "value='&lt;x&gt;'" in page
     assert "Загруженных актов нет" in dp.page_html([], [], sel_of([]))
+
+
+# ---------- названия шаблонов Меркурия ----------
+
+OWNER_TEMPLATES = {      # так шаблоны названы в Меркурии на 24.12.2026
+    ("antipauta", "ooo"): ("правильное пример", "для семы новый заморозка пищ ноя дек 2026", "для семы заморозка непищ ноя дек 2026"),
+    ("tazovsky", "ooo"): ("Семен всех зарезать", "заморозка пищ за 2026год", "заморозка непищ за 2026"),
+    ("tazovsky", "spk"): ("свежее за 2026 год", "заморозка пищ 2026 год", "заморозка непищ за 2026 год"),
+    ("gyda", "ooo"): ("9.12 свежее", "пищ за 08.12", "непищ за 08.12"),
+}
+
+
+def test_default_template_names_are_the_ones_from_mercury(db):
+    names = dp.template_names()
+    assert len(names) == 12
+    for (point, code), (fresh, food, nonfood) in OWNER_TEMPLATES.items():
+        assert (names[(point, code, "fresh")], names[(point, code, "food")], names[(point, code, "nonfood")]) == (fresh, food, nonfood)
+
+
+def test_template_groups_cover_every_company_of_every_point():
+    assert dp.TEMPLATE_GROUPS == (("antipauta", "ooo"), ("gyda", "ooo"), ("tazovsky", "ooo"), ("tazovsky", "spk"))
+    assert dp.TEMPLATE_ROWS_PER_PAGE == 20
+    assert set(dp.DEFAULT_TEMPLATES) == {(p, c, part) for p, c in dp.TEMPLATE_GROUPS for part in dp.PART_KEYS}
+
+
+def test_changed_name_replaces_only_that_template(db):
+    assert dp.set_template_names({("gyda", "ooo", "food"): "  пищ за 10.12  "}) == 1
+    names = dp.template_names()
+    assert names[("gyda", "ooo", "food")] == "пищ за 10.12"                   # пробелы по краям убраны
+    assert names[("gyda", "ooo", "fresh")] == "9.12 свежее" and names[("tazovsky", "spk", "food")] == "заморозка пищ 2026 год"
+
+
+def test_empty_or_default_name_returns_to_default(db):
+    dp.set_template_names({("gyda", "ooo", "food"): "другое"})
+    dp.set_template_names({("gyda", "ooo", "food"): "   "})
+    assert dp.template_names()[("gyda", "ooo", "food")] == "пищ за 08.12"
+    with dp._tconn() as c:
+        assert c.execute("SELECT COUNT(*) FROM plan_templates").fetchone()[0] == 0          # пустая запись не остаётся в базе
+    dp.set_template_names({("gyda", "ooo", "food"): "другое"})
+    dp.set_template_names({("gyda", "ooo", "food"): "пищ за 08.12"})
+    assert dp.template_names()[("gyda", "ooo", "food")] == "пищ за 08.12"
+    with dp._tconn() as c:
+        assert c.execute("SELECT COUNT(*) FROM plan_templates").fetchone()[0] == 0
+
+
+def test_unknown_keys_and_ugly_names_are_handled(db):
+    assert dp.set_template_names({("antipauta", "spk", "fresh"): "лишнее", ("nowhere", "ooo", "food"): "лишнее"}) == 0   # у Антипаюты СПК нет
+    dp.set_template_names({("gyda", "ooo", "fresh"): "строка\nс переводом\r\nстроки"})
+    assert dp.template_names()[("gyda", "ooo", "fresh")] == "строка с переводом  строки"
+    dp.set_template_names({("gyda", "ooo", "nonfood"): "я" * 500})
+    assert len(dp.template_names()[("gyda", "ooo", "nonfood")]) == dp.TEMPLATE_NAME_MAX
+
+
+def test_each_plan_item_knows_its_template(day):
+    items = {(it["point"], it["owner"], it["part"]): it["template"] for it in dp.plan("2026-12-10")}
+    assert items[("antipauta", "iv", "fresh")] == "правильное пример"
+    assert items[("tazovsky", "pr", "fresh")] == "Семен всех зарезать"                         # частник Тазовского - ООО
+    assert items[("tazovsky", "br", "fresh")] == "свежее за 2026 год"                           # бригада - СПК
+    assert items[("tazovsky", "br", "food")] == "заморозка пищ 2026 год"
+    assert items[("tazovsky", "br", "nonfood")] == "заморозка непищ за 2026 год"
+    assert dp.plan("2026-12-09")[1]["template"] == "пищ за 08.12"                              # Гыда, пищевая заморозка
+
+
+def test_renamed_template_reaches_the_plan(day):
+    dp.set_template_names({("tazovsky", "spk", "food"): "новое название"})
+    food = next(it for it in dp.plan("2026-12-10") if it["owner"] == "br" and it["part"] == "food")
+    assert food["template"] == "новое название"
+
+
+def test_form_fields_roundtrip():
+    form = {"t_gyda_ooo_food": "а", "t_tazovsky_spk_fresh": "б", "day": "2026-12-10", "t_x_y_z": "в", "t_antipauta_spk_fresh": "г"}
+    assert dp.parse_template_form(form) == {("gyda", "ooo", "food"): "а", ("tazovsky", "spk", "fresh"): "б"}
+    assert dp.field_name("tazovsky", "spk", "nonfood") == "t_tazovsky_spk_nonfood"
+
+
+def test_group_titles():
+    assert [dp.group_title(p, c) for p, c in dp.TEMPLATE_GROUPS] == ["Антипаюта", "Гыда", "Тазовский · ООО «Тазовские олени»", "Тазовский · СПК «Тазовский»"]
+
+
+def test_page_has_an_editable_template_table(day):
+    dp.set_template_names({("gyda", "ooo", "food"): 'с "кавычками" и \'апострофом\' <b>'})
+    items = dp.plan()
+    page = dp.page_html(items, dp.build_tree(items), sel_of(items, point="tazovsky", day="2026-12-10", company="spk"), "", dp.template_names())
+    assert "<details id='templates'" in page and "action='/plan/templates'" in page and "по 20 шаблонов" in page
+    assert page.count("<input name='t_") == 12
+    assert "name='t_tazovsky_spk_food' value='заморозка пищ 2026 год'" in page
+    assert "value='с &quot;кавычками&quot; и &#x27;апострофом&#x27; &lt;b&gt;'" in page and "<b>'" not in page
+    assert "name='vp' value='tazovsky'" in page and "name='vc' value='spk'" in page and "name='day' value='2026-12-10'" in page
+    assert "Шаблон Меркурия" in page and "<small>заморозка пищ 2026 год</small>" in page          # шаблон виден и в таблице очереди
+    assert "Названия шаблонов сохранены" not in page
+    saved = dp.page_html(items, dp.build_tree(items), sel_of(items), "", None, True)
+    assert "Названия шаблонов сохранены" in saved and "value='правильное пример'" in saved           # без переданных названий - значения по умолчанию
