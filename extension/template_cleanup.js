@@ -371,7 +371,8 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
       if (!res || res.error) { say(mhEsc(res ? res.error : "Нет ответа от сервиса (запущен ли он?)"), "error"); return; }
       const link = rawLink(), have = rawHeads();
       let h = `<div class="xhead info">Сырьё: живые животные. Акт: <b>${mhEsc(res.label)}</b><br>` +
-        `Владелец: <b>${mhEsc(res.owner || "не указан")}</b>, голов по акту: <b>${res.heads == null ? "нет в акте" : res.heads}</b></div>`;
+        `Владелец: <b>${mhEsc(res.owner || "не указан")}</b>, голов по акту: <b>${res.heads == null ? "нет в акте" : res.heads}</b>` +
+        `, живой вес по плану: <b>${res.weight == null ? "не введён (вручную)" : mhFmt(res.weight) + " кг"}</b></div>`;
       if (have) h += `<div class="xl ${have.heads === res.heads ? "ok" : "warn"}">Уже в транзакции: ${have.heads} голов${have.weight ? ", " + mhFmt(have.weight) + " кг" : ""}</div>`;
       if (!link) h += '<div class="xl error">Не нашёл ссылку «Добавить» рядом с «Сырье»</div>';
       else if (res.heads == null) h += '<div class="xl warn">В акте нет числа голов: добавьте сырьё вручную</div>';
@@ -380,7 +381,7 @@ const MH_KEYWORD = {carcass: "оленин", trim: "обрез", tongue: "язы
       box.innerHTML = h; show(true);
       const go = $("xrawgo");
       if (go) go.onclick = () => {
-        mhSave(MH_RAW_KEY, {tx: txPk(), heads: res.heads, owner: res.owner || "", label: res.label, stage: "search"});
+        mhSave(MH_RAW_KEY, {tx: txPk(), heads: res.heads, weight: res.weight == null ? null : res.weight, owner: res.owner || "", label: res.label, stage: "search"});
         location.href = link;
       };
     }

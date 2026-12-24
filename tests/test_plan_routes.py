@@ -25,7 +25,7 @@ def test_page_opens_on_the_nearest_day_with_open_transactions(day):
 
 def test_page_tree_selection_in_the_url(day):
     page = plan.plan_page(point="tazovsky", day="2026-12-10", company="spk")
-    assert "<h3>Тазовский · СПК «Тазовский»</h3>" in page and "Частник" not in page
+    assert "<h3>Тазовский · СПК «Тазовский»</h3>" in page and "Частник" not in page.split("<th>№</th>", 1)[1]
     assert "<h3>Гыда</h3>" in plan.plan_page(point="gyda")                       # у Гыды только 09.12 - выбирается сам
 
 
@@ -161,3 +161,44 @@ def test_queue_api_for_the_extension(day):
     data = payload(plan.api_plan_queue())
     assert data["run"]["mode"] == "fresh" and data["run"]["total"] == 2
     assert [(i["owner"], i["part"], i["template"]) for i in data["items"]] == [("br", "fresh", "свежее за 2026 год"), ("pr", "fresh", "Семен всех зарезать")]
+
+
+# ---------- живой вес ----------
+
+class FakeForm(dict):
+    def getlist(self, name):
+        v = self.get(name, [])
+        return v if isinstance(v, list) else [v]
+
+
+def save_weights(data):
+    return asyncio.run(plan.plan_weights_save(FakeRequest(FakeForm(data))))
+
+
+def test_weights_are_saved_from_the_page(day):
+    resp = save_weights({"wk": ["tazovsky|2026-12-10|br", "tazovsky|2026-12-10|pr"], "wv": ["3 333", ""], "day": "2026-12-10", "vp": "tazovsky", "vc": "spk"})
+    assert resp.status_code == 303 and resp.headers["location"] == "/plan?point=tazovsky&day=2026-12-10&company=spk&saved=w#weights"
+    assert day_plan.live_weights() == {("tazovsky", "2026-12-10", "br"): 3333.0}
+    page = plan.plan_page(point="tazovsky", day="2026-12-10", company="spk", saved="w")
+    assert "Веса сохранены" in page and "value='3333'" in page and "Не введён вес: Частник" in page
+    assert "Веса сохранены" not in plan.plan_page(point="tazovsky", day="2026-12-10", company="spk")
+    assert "Названия шаблонов сохранены" not in page
+
+
+def test_weights_form_junk_is_ignored(day):
+    resp = save_weights({"wk": ["nowhere|2026-12-10|x", "мусор"], "wv": ["5", "6"], "day": "вчера", "vp": "x&y", "vc": "<b>"})
+    assert resp.headers["location"] == "/plan?saved=w#weights" and day_plan.live_weights() == {}
+    assert save_weights({"day": "2026-12-10"}).status_code == 303                      # форма без полей не ломает страницу
+
+
+def test_weight_can_be_cleared_from_the_page(day):
+    save_weights({"wk": ["tazovsky|2026-12-10|br"], "wv": ["100"]})
+    save_weights({"wk": ["tazovsky|2026-12-10|br"], "wv": [""]})
+    assert day_plan.live_weights() == {}
+
+
+def test_queue_api_carries_weights(day):
+    save_weights({"wk": ["tazovsky|2026-12-10|br"], "wv": ["3333"]})
+    plan.plan_run(point="tazovsky", day="2026-12-10", mode="fresh", vp="", vc="")
+    got = {i["owner"]: i["live_weight"] for i in payload(plan.api_plan_queue())["items"]}
+    assert got == {"br": 3333.0, "pr": None}

@@ -16,6 +16,7 @@
 """
 import datetime
 import html
+import re
 
 from . import act_store, statuses
 from .raw_freeze import _is_frozen
@@ -125,6 +126,91 @@ def group_title(point, code):
     return name if point != "tazovsky" else f"{name} · {dict(COMPANIES)[code]}"
 
 
+# ------------------------------------------------------------------ живой вес животных (для зарезки)
+# Суммарный вес животных по ВСД на входную партию в актах не указан: его вводят на странице /plan по владельцу и дню.
+# При добавлении сырья («живые животные») расширение вписывает его само; пустой вес - ввод вручную, как раньше.
+WEIGHT_MAX = 100000.0
+WEIGHTS_SCHEMA = """CREATE TABLE IF NOT EXISTS plan_weights(
+    point TEXT NOT NULL, day TEXT NOT NULL, owner TEXT NOT NULL, weight REAL NOT NULL, PRIMARY KEY (point, day, owner))"""
+
+
+def _wconn():
+    c = act_store._conn()
+    c.execute(WEIGHTS_SCHEMA)
+    c.commit()
+    return c
+
+
+def parse_weight(text):
+    """'3 333,5 кг' -> (3333.5, None); пусто -> (None, None); непонятно или вне пределов -> (None, 'причина')."""
+    s = str(text if text is not None else "").replace("\u00a0", " ").strip().lower()
+    if s.endswith("кг"):
+        s = s[:-2]
+    s = s.replace(" ", "").replace(",", ".")
+    if not s:
+        return None, None
+    try:
+        v = float(s)
+    except ValueError:
+        return None, "не число"
+    if v != v or v <= 0 or v > WEIGHT_MAX:
+        return None, f"вес должен быть больше 0 и не больше {int(WEIGHT_MAX)} кг"
+    return round(v, 3), None
+
+
+def fmt_weight(v):
+    """3333.0 -> '3333', 3333.5 -> '3333,5'"""
+    if v is None:
+        return ""
+    return (f"{v:.3f}".rstrip("0").rstrip(".")).replace(".", ",")
+
+
+def live_weights():
+    with _wconn() as c:
+        return {(r["point"], r["day"], r["owner"]): r["weight"] for r in c.execute("SELECT point, day, owner, weight FROM plan_weights")}
+
+
+def live_weight(point, day, owner):
+    return live_weights().get((point, day, owner))
+
+
+def parse_weight_form(keys, values):
+    """Параллельные списки полей формы: wk = 'убойник|день|владелец', wv = введённый вес -> {(убойник, день, владелец): текст}."""
+    out = {}
+    for k, v in zip(keys or [], values or []):
+        parts = str(k).split("|", 2)
+        if len(parts) != 3:
+            continue
+        point, day, owner = parts
+        if point in POINT_ORDER and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and 0 < len(owner) <= 200:
+            out[(point, day, owner)] = v
+    return out
+
+
+def set_live_weights(updates):
+    """{(убойник, день, владелец): текст}: число сохраняется, пусто стирает, непонятное пропускается и попадает в bad.
+    -> {'saved': n, 'cleared': n, 'bad': [(ключ, причина)]}"""
+    res = {"saved": 0, "cleared": 0, "bad": []}
+    with _wconn() as c:
+        for key, text in updates.items():
+            v, err = parse_weight(text)
+            if err:
+                res["bad"].append((key, err))
+            elif v is None:
+                if c.execute("DELETE FROM plan_weights WHERE point=? AND day=? AND owner=?", key).rowcount:
+                    res["cleared"] += 1
+            else:
+                c.execute("INSERT INTO plan_weights(point, day, owner, weight) VALUES(?,?,?,?) "
+                          "ON CONFLICT(point, day, owner) DO UPDATE SET weight=excluded.weight", (*key, v))
+                res["saved"] += 1
+    return res
+
+
+def missing_weights(items, point, day):
+    """Владельцы, у которых парное ещё не оформлено, а живой вес не введён."""
+    return [it for it in items if it["point"] == point and it["day"] == day and it["part"] == "fresh" and not it["done"] and it["live_weight"] is None]
+
+
 # ------------------------------------------------------------------ запуск очереди в Меркурии
 # Режимы: «зарезка» - только парное, «заморозка» - пищевая и непищевая часть. Очередь - все владельцы одного убойника за один день акта;
 # запрос хранится в таблице plan_run (одна строка), расширение забирает его на странице Меркурия и начинает по кнопке.
@@ -186,7 +272,7 @@ def queue_payload(items=None):
     its = run_items(run["point"], run["day"], run["mode"], items)
     run = dict(run, total=len(its))
     return {"run": run, "items": [{k: it[k] for k in ("n", "point", "point_name", "day", "owner", "label", "company", "part", "part_title",
-                                                       "template", "act_id", "act_scope", "act_label")} for it in its],
+                                                       "template", "act_id", "act_scope", "act_label", "heads", "live_weight")} for it in its],
             "rows_per_page": TEMPLATE_ROWS_PER_PAGE}
 
 
@@ -256,6 +342,12 @@ def owner_needs(act):
     return needs
 
 
+def act_heads(rows):
+    """Число голов владельца по акту (так же его берёт «Добавить сырьё»); None, если в акте нет."""
+    v = (rows.get("Северный олень (всего)") or {}).get("qty_d") or (rows.get("Головы") or {}).get("qty_d")
+    return int(v) if v else None
+
+
 def collect_acts(day=None, since=None):
     """Акты (по порядку загрузки) с владельцами и тем, что по ним нужно оформить. day - один день, since - начиная с даты."""
     out = []
@@ -266,9 +358,11 @@ def collect_acts(day=None, since=None):
         real = [s for s in scopes if not statuses.is_total(s["key"])] or scopes
         owners = []
         for s in real:
-            needs = owner_needs(act_store.get_act(a["id"], s["key"]))
+            act = act_store.get_act(a["id"], s["key"])
+            needs = owner_needs(act)
             act_label = a["label"] + (f" · {s['label']}" if s["label"] and not statuses.is_total(s["key"]) else "")   # как подпись акта в окне расширения
-            owners.append({"key": s["key"], "label": s["label"] or "Все владельцы", "owner_type": s["owner_type"], "needs": needs, "act_label": act_label})
+            owners.append({"key": s["key"], "label": s["label"] or "Все владельцы", "owner_type": s["owner_type"], "needs": needs, "act_label": act_label,
+                           "heads": act_heads((act or {}).get("rows") or {})})
         out.append({"id": a["id"], "point": a["point"], "date": a["date"], "label": a["label"], "owners": owners})
     return out
 
@@ -287,7 +381,7 @@ def _resolve(point, day, owner, part, marks, explicit):
     return False, "", ""
 
 
-def build_plan(acts, marks, explicit, templates=None):
+def build_plan(acts, marks, explicit, templates=None, weights=None):
     """Очередь транзакций: [{n, point, day, owner, label, part, part_title, positions, kg, pieces, done, source, updated_at, next}]; чистая функция."""
     items = []
     for a in acts:
@@ -303,7 +397,9 @@ def build_plan(acts, marks, explicit, templates=None):
                               "company": company, "company_code": dict((v, k) for k, v in COMPANIES)[company],
                               "template": template_for(a["point"], dict((v, k) for k, v in COMPANIES)[company], part, templates),
                               "part": part, "part_title": PART_TITLE[part], "positions": need["positions"], "kg": need["kg"],
-                              "pieces": need["pieces"], "done": done, "source": source, "updated_at": when, "next": False})
+                              "pieces": need["pieces"], "done": done, "source": source, "updated_at": when, "next": False,
+                              "heads": o.get("heads") if part == "fresh" else None,
+                              "live_weight": (weights or {}).get((a["point"], a["date"], o["key"])) if part == "fresh" else None})
     seen_days = {}
     for it in items:
         seen_days[it["day"]] = seen_days.get(it["day"], 0) + 1
@@ -316,7 +412,7 @@ def build_plan(acts, marks, explicit, templates=None):
 
 
 def plan(day=None, since=None):
-    return build_plan(collect_acts(day, since), old_marks(), explicit_marks(), template_names())
+    return build_plan(collect_acts(day, since), old_marks(), explicit_marks(), template_names(), live_weights())
 
 
 def days_summary(items):
@@ -514,7 +610,35 @@ def _runbar_html(items, sel, run):
             f"все владельцы дня): {buttons}</p>")
 
 
-def page_html(items, tree, sel, style="", templates=None, saved=False, run=None):
+def _weights_html(items, sel, saved_weights):
+    """Таблица ввода живого веса: парное по убойнику и дню, оба хозяйства вместе (очередь берёт весь день)."""
+    if not sel["point"]:
+        return ""
+    rows = [it for it in items if it["point"] == sel["point"] and it["day"] == sel["day"] and it["part"] == "fresh"]
+    if not rows:
+        return ""
+    body = ""
+    for it in rows:
+        key = f"{it['point']}|{it['day']}|{it['owner']}"
+        mark = " <small>✔ оформлено</small>" if it["done"] else ""
+        body += (f"<tr><td>{_e(it['label'])}</td><td>{_e(it['company'])}</td><td>{'' if it['heads'] is None else it['heads']}</td>"
+                 f"<td><input type='hidden' name='wk' value='{_e(key)}'><input name='wv' value='{_e(fmt_weight(it['live_weight']))}' size='10' "
+                 f"inputmode='decimal' placeholder='вручную'>{mark}</td></tr>")
+    miss = missing_weights(items, sel["point"], sel["day"])
+    note = (f"<p class='warnline'>⚠ Не введён вес: {_e(', '.join(i['label'] for i in miss))}. На шаге «Добавить сырьё» скрипт остановится и будет ждать ввода вручную.</p>"
+            if miss else "")
+    return (f"<details id='weights' open style='margin:10px 0'><summary><b>Живой вес животных (для парного)</b> "
+            f"<small>({_e(act_store.POINT_NAMES.get(sel['point'], sel['point']))} · {_fdate(sel['day'])})</small></summary>"
+            f"{'<p class=ok>✔ Веса сохранены.</p>' if saved_weights else ''}"
+            "<form method='post' action='/plan/weights'>"
+            f"<input type='hidden' name='day' value='{_e(sel['day'])}'><input type='hidden' name='vp' value='{_e(sel['point'])}'>"
+            f"<input type='hidden' name='vc' value='{_e(sel['company'])}'>"
+            "<p><small>Суммарный вес животных из входного ВСД (в акте его нет). Скрипт впишет его при добавлении сырья; пустое поле - ввод вручную.</small></p>"
+            f"<table><tr><th>Владелец</th><th>Хозяйство</th><th>Голов по акту</th><th>Живой вес, кг</th></tr>{body}</table>{note}"
+            "<p><button>Сохранить веса</button></p></form></details>")
+
+
+def page_html(items, tree, sel, style="", templates=None, saved=False, run=None, saved_weights=False):
     head = f"<!doctype html><meta charset='utf-8'><title>План дня</title>{style}<p><a href='/admin'>← на главную</a></p>"
     if not sel.get("day"):
         return head + "<h1>План дня</h1><p class='err'>Загруженных актов нет.</p>"
@@ -536,7 +660,7 @@ def page_html(items, tree, sel, style="", templates=None, saved=False, run=None)
             f"<p>Готово <b>{cnt['done']}</b> из <b>{cnt['total']}</b>, осталось <b>{cnt['open']}</b> (весь день: {len(day_items)}). "
             "Очередь идёт по порядку: Антипаюта, Гыда, Тазовский; у каждого владельца сначала парное, затем пищевая и непищевая заморозка. "
             "Отметка «готово» ставится сама после «Весь день» (если без пропусков и ошибок) или вручную кнопкой.</p>"
-            f"{_runbar_html(items, sel, run)}"
+            f"{_runbar_html(items, sel, run)}{_weights_html(items, sel, saved_weights)}"
             f"<table><tr><th>№</th><th>Убойник</th><th>Хозяйство</th><th>Владелец</th><th>Транзакция</th><th>Шаблон Меркурия</th><th>По акту</th><th>Состояние</th><th></th></tr>{rows}</table>"
             f"{'<p class=ok>✔ Названия шаблонов сохранены.</p>' if saved else ''}{_templates_html(templates or DEFAULT_TEMPLATES, sel)}"
             "</div></div>")

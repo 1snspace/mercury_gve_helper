@@ -223,3 +223,29 @@ test("номер из адреса ссылки на транзакцию", () =
   assert.equal(L.mhqPkFromUrl("operatorui?_action=listTransaction"), "");
   assert.equal(L.mhqPkFromUrl(null), "");
 });
+
+const H = ["Номер", "Дата создания", "Тип транзакции", "Статус", "Операции"];
+test("список неотправленных: все строки с признаком «не отправлена»", () => {
+  assert.equal(L.mhqIsUnsentList({headers: H, title: "", rows: [{unsent: true}, {unsent: true}]}), true);
+});
+
+test("список, который показывается при входе в «Транзакции» (те же столбцы), неотправленным не считается", () => {
+  assert.equal(L.mhqIsUnsentList({headers: H, title: "Список неотправленных заявок", rows: [{unsent: false}, {unsent: false}]}), false);
+  assert.equal(L.mhqIsUnsentList({headers: H, title: "", rows: [{unsent: true}, {unsent: false}]}), false);
+});
+
+test("пустой список: решает заголовок; без столбца «Статус» - не тот список", () => {
+  assert.equal(L.mhqIsUnsentList({headers: H, title: "Список неотправленных заявок", rows: []}), true);
+  assert.equal(L.mhqIsUnsentList({headers: H, title: "Список шаблонов транзакций", rows: []}), false);
+  assert.equal(L.mhqIsUnsentList({headers: ["Название шаблона"], title: "неотправленных", rows: [{unsent: true}]}), false);
+  assert.equal(L.mhqIsUnsentList(null), false);
+});
+
+test("живой вес в строке очереди: есть, нет, не нужен", () => {
+  assert.deepEqual(L.mhqWeightNote({part: "fresh", live_weight: 3333.5}), {ok: true, text: "живой вес 3333,5 кг"});
+  assert.deepEqual(L.mhqWeightNote({part: "fresh", live_weight: 3333}), {ok: true, text: "живой вес 3333 кг"});
+  assert.equal(L.mhqWeightNote({part: "fresh", live_weight: null}).ok, false);
+  assert.equal(L.mhqWeightNote({part: "fresh"}).ok, false);
+  assert.equal(L.mhqWeightNote({part: "food", live_weight: null}), null);
+  assert.equal(L.mhqWeightNote(null), null);
+});

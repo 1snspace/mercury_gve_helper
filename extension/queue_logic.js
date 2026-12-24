@@ -152,3 +152,10 @@ function mhqIsUnsentList(info) {
   if (rows.length) return rows.every(r => r.unsent);
   return /неотправленн/i.test(i.title || "");
 }
+
+// Живой вес по плану для строки очереди: только у парного. null - у заморозки вес не нужен
+function mhqWeightNote(it) {
+  if (!it || it.part !== "fresh") return null;
+  if (it.live_weight == null) return {ok: false, text: "вес не введён: на сырье потребуется ввод вручную"};
+  return {ok: true, text: `живой вес ${String(it.live_weight).replace(".", ",")} кг`};
+}

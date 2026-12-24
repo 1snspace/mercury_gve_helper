@@ -244,7 +244,8 @@ def test_page_shows_the_selected_branch_and_hides_the_rest(day):
     page = dp.page_html(items, dp.build_tree(items), sel, "<style></style>")
     assert "План дня 10.12.2026" in page and "<h3>Тазовский · СПК «Тазовский»</h3>" in page
     assert "Готово <b>1</b> из <b>3</b>, осталось <b>2</b> (весь день: 5)" in page
-    assert "Бригада № 5" in page and "Частник" not in page and "Иванов" not in page            # частник и Антипаюта не в выбранной ветке
+    table = page.split("<th>№</th>", 1)[1]                                                      # таблица очереди (таблица весов выше показывает весь день убойника)
+    assert "Бригада № 5" in page and "Частник" not in table and "Иванов" not in page            # частник и Антипаюта не в выбранной ветке
     assert page.count("▶ следующая") == 0                                                       # следующая в этом дне - Антипаюта, её здесь нет
     assert "Заморозка пищевая" in page and "позиций: 2 · 509.00 кг" in page
 
@@ -439,7 +440,7 @@ def test_queue_payload_for_the_extension(day):
     first = p["items"][0]
     assert first == {"n": 3, "point": "tazovsky", "point_name": "Тазовский", "day": "2026-12-10", "owner": "br", "label": "Бригада № 5",
                      "company": "СПК «Тазовский»", "part": "food", "part_title": "Заморозка пищевая", "template": "заморозка пищ 2026 год",
-                     "act_id": first["act_id"], "act_scope": "br", "act_label": "Тазовский 10.12.2026 · Бригада № 5"}
+                     "act_id": first["act_id"], "act_scope": "br", "act_label": "Тазовский 10.12.2026 · Бригада № 5", "heads": None, "live_weight": None}
     assert [i["part"] for i in p["items"]] == ["food", "nonfood"]
 
 
@@ -473,3 +474,147 @@ def test_run_bar_needs_a_point_and_shows_the_pending_run(day):
     run = dp.queue_payload()["run"]
     page = dp.page_html(items, dp.build_tree(items), sel_of(items, point="tazovsky", day="2026-12-10"), "", None, False, run)
     assert "Ждёт запуска в Меркурии: <b>Тазовский · 10.12.2026 · заморозка</b> (осталось 2)" in page and "action='/plan/run/clear'" in page
+
+
+# ---------- живой вес животных ----------
+
+@pytest.fixture
+def herd(db):
+    """Тазовский 16.12: бригада с 32 головами и частник с 6; Гыда 16.12 без числа голов."""
+    db.save_act(make_act(point="tazovsky", date="2026-12-16", fingerprint="h", scopes={
+        "br": owner("Бригада № 5", "spk", {"Северный олень (всего)": r(32), "Оленина, овал": r(32, 1500.0)}),
+        "pr": owner("Частник", "private", {"Головы": r(6), "Оленина, овал": r(6, 300.0)})}), "h.xlsx")
+    db.save_act(make_act(point="gyda", date="2026-12-16", fingerprint="g16", scopes={
+        "__total__": owner("Все владельцы", "", {"Оленина, овал": r(4, 200.0)})}), "g16.xlsx")
+
+
+@pytest.mark.parametrize("text,value", [("3333", 3333.0), ("3 333,5", 3333.5), ("3\u00a0333.5 кг", 3333.5), ("  1500КГ ", 1500.0), ("0,001", 0.001)])
+def test_weight_is_parsed_from_human_text(text, value):
+    assert dp.parse_weight(text) == (value, None)
+
+
+@pytest.mark.parametrize("text", ["", "   ", None])
+def test_empty_weight_is_not_an_error(text):
+    assert dp.parse_weight(text) == (None, None)
+
+
+@pytest.mark.parametrize("text", ["abc", "0", "-5", "100001", "1e9", "nan", "inf", "12 34 кг тонн"])
+def test_bad_weight_is_refused(text):
+    v, err = dp.parse_weight(text)
+    assert v is None and err
+
+
+def test_weight_is_shown_without_extra_zeros():
+    assert [dp.fmt_weight(v) for v in (3333.0, 3333.5, 0.25, None)] == ["3333", "3333,5", "0,25", ""]
+
+
+def test_heads_come_from_the_act(herd):
+    got = {(a["point"], o["key"]): o["heads"] for a in dp.collect_acts("2026-12-16") for o in a["owners"]}
+    assert got == {("gyda", "__total__"): None, ("tazovsky", "br"): 32, ("tazovsky", "pr"): 6}
+
+
+def test_weights_are_saved_per_owner_and_day(herd):
+    res = dp.set_live_weights({("tazovsky", "2026-12-16", "br"): "3 333", ("tazovsky", "2026-12-16", "pr"): "190,5"})
+    assert res == {"saved": 2, "cleared": 0, "bad": []}
+    assert dp.live_weights() == {("tazovsky", "2026-12-16", "br"): 3333.0, ("tazovsky", "2026-12-16", "pr"): 190.5}
+    assert dp.live_weight("tazovsky", "2026-12-16", "br") == 3333.0 and dp.live_weight("tazovsky", "2026-12-17", "br") is None
+
+
+def test_weight_can_be_changed_and_cleared(herd):
+    k = ("tazovsky", "2026-12-16", "br")
+    dp.set_live_weights({k: "3000"})
+    dp.set_live_weights({k: "3100"})
+    assert dp.live_weight(*k) == 3100.0
+    assert dp.set_live_weights({k: ""}) == {"saved": 0, "cleared": 1, "bad": []}
+    assert dp.live_weight(*k) is None
+    assert dp.set_live_weights({k: ""})["cleared"] == 0                 # стирать нечего
+
+
+def test_bad_weight_keeps_the_old_value(herd):
+    k = ("tazovsky", "2026-12-16", "br")
+    dp.set_live_weights({k: "3000"})
+    res = dp.set_live_weights({k: "много", ("tazovsky", "2026-12-16", "pr"): "190"})
+    assert res["saved"] == 1 and res["bad"] == [(k, "не число")]
+    assert dp.live_weight(*k) == 3000.0
+
+
+def test_form_fields_become_weights():
+    keys = ["tazovsky|2026-12-16|br", "gyda|2026-12-16|__total__", "nowhere|2026-12-16|x", "tazovsky|вчера|br", "tazovsky|2026-12-16|", "мусор", "tazovsky|2026-12-16|a|b"]
+    vals = ["3333", "100", "5", "6", "7", "8", "9"]
+    assert dp.parse_weight_form(keys, vals) == {("tazovsky", "2026-12-16", "br"): "3333", ("gyda", "2026-12-16", "__total__"): "100",
+                                                ("tazovsky", "2026-12-16", "a|b"): "9"}
+    assert dp.parse_weight_form(None, None) == {} and dp.parse_weight_form(["a|b|c"], []) == {}
+
+
+def test_only_the_fresh_items_carry_weight_and_heads(herd):
+    dp.set_live_weights({("tazovsky", "2026-12-16", "br"): "3333"})
+    items = dp.plan("2026-12-16")
+    br = [it for it in items if it["owner"] == "br"]
+    assert [(it["part"], it["heads"], it["live_weight"]) for it in br] == [("fresh", 32, 3333.0)]
+    pr = next(it for it in items if it["owner"] == "pr")
+    assert (pr["heads"], pr["live_weight"]) == (6, None)
+
+
+def test_frozen_items_have_no_weight(day):
+    dp.set_live_weights({("tazovsky", "2026-12-10", "br"): "1000"})
+    froz = [it for it in dp.plan("2026-12-10") if it["part"] in ("food", "nonfood")]
+    assert froz and all(it["live_weight"] is None and it["heads"] is None for it in froz)
+
+
+def test_missing_weights_lists_only_open_fresh_items(herd):
+    items = dp.plan("2026-12-16")
+    assert [it["owner"] for it in dp.missing_weights(items, "tazovsky", "2026-12-16")] == ["br", "pr"]
+    dp.set_live_weights({("tazovsky", "2026-12-16", "br"): "3333"})
+    dp.set_done("tazovsky", "2026-12-16", "pr", "fresh", True)
+    assert dp.missing_weights(dp.plan("2026-12-16"), "tazovsky", "2026-12-16") == []
+    assert [it["owner"] for it in dp.missing_weights(dp.plan("2026-12-16"), "gyda", "2026-12-16")] == ["__total__"]
+
+
+def test_queue_payload_has_weights(herd):
+    dp.set_live_weights({("tazovsky", "2026-12-16", "br"): "3333.5"})
+    dp.set_run("tazovsky", "2026-12-16", "fresh")
+    got = {i["owner"]: (i["heads"], i["live_weight"]) for i in dp.queue_payload()["items"]}
+    assert got == {"br": (32, 3333.5), "pr": (6, None)}
+
+
+def test_weights_table_on_the_page(herd):
+    dp.set_live_weights({("tazovsky", "2026-12-16", "br"): "3333,5"})
+    items = dp.plan()
+    sel = sel_of(items, point="tazovsky", day="2026-12-16", company="spk")
+    page = dp.page_html(items, dp.build_tree(items), sel, "")
+    assert "action='/plan/weights'" in page and "Живой вес животных (для парного)" in page
+    assert "name='wk' value='tazovsky|2026-12-16|br'" in page and "name='wk' value='tazovsky|2026-12-16|pr'" in page    # оба хозяйства дня сразу
+    assert "name='wv' value='3333,5'" in page and "name='wv' value='' size" in page
+    assert "<td>32</td>" in page and "<td>6</td>" in page
+    assert "Не введён вес: Частник" in page and "Веса сохранены" not in page
+    assert "Веса сохранены" in dp.page_html(items, dp.build_tree(items), sel, "", None, False, None, True)
+
+
+def test_weights_table_is_not_shown_without_a_point_or_fresh_items(herd, day):
+    items = dp.plan()
+    assert "action='/plan/weights'" not in dp.page_html(items, dp.build_tree(items), sel_of(items), "")
+
+
+def test_no_missing_weights_note_when_everything_is_entered(herd):
+    dp.set_live_weights({("tazovsky", "2026-12-16", "br"): "3333", ("tazovsky", "2026-12-16", "pr"): "190"})
+    items = dp.plan()
+    page = dp.page_html(items, dp.build_tree(items), sel_of(items, point="tazovsky", day="2026-12-16"), "")
+    assert "Не введён вес" not in page
+
+
+def test_weight_fields_are_escaped(herd):
+    items = dp.plan()
+    items[0]["label"] = "<b>x</b>"
+    page = dp.page_html(items, dp.build_tree(items), sel_of(items, point=items[0]["point"], day=items[0]["day"]), "")
+    assert "<b>x</b>" not in page
+
+
+def test_raw_plan_returns_the_weight_from_the_plan(herd):
+    from app import raw_plan
+    act = next(a for a in dp.collect_acts("2026-12-16") if a["point"] == "tazovsky")
+    data = {"actId": act["id"], "actScope": "br"}
+    assert raw_plan.raw_plan(data)["weight"] is None
+    dp.set_live_weights({("tazovsky", "2026-12-16", "br"): "3333"})
+    res = raw_plan.raw_plan(data)
+    assert (res["heads"], res["weight"], res["owner"]) == (32, 3333.0, "Бригада № 5")
+    assert raw_plan.raw_plan({"actId": act["id"], "actScope": "pr"})["weight"] is None      # у другого владельца вес свой

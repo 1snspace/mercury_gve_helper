@@ -231,9 +231,15 @@ const mhQueue = (function () {
       return;
     }
     const run = data.run;
-    const list = data.items.map((it, i) => `<div class="line muted">${i + 1}. ${esc(it.part_title)} · ${esc(it.label)}<br>&nbsp;&nbsp;шаблон: «${esc(it.template)}»</div>`).join("");
+    const noWeight = data.items.filter(it => { const w = mhqWeightNote(it); return w && !w.ok; });
+    const list = data.items.map((it, i) => {
+      const w = mhqWeightNote(it);
+      return `<div class="line muted">${i + 1}. ${esc(it.part_title)} · ${esc(it.label)}<br>&nbsp;&nbsp;шаблон: «${esc(it.template)}»` +
+        (w ? `<br>&nbsp;&nbsp;<span class="${w.ok ? "ok" : "warn"}">${w.ok ? "✔" : "⚠"} ${esc(w.text)}</span>` : "") + `</div>`;
+    }).join("");
     setPanel(`<div class="line"><b>${esc(run.point_name)} · ${esc(mhqDate(run.day))} · ${esc(run.mode_title.toLowerCase())}</b></div>` +
       `<div class="line info">Транзакций в очереди: ${data.items.length}. «Оформить» скрипт не нажимает.</div>` +
+      (noWeight.length ? `<div class="line warn">⚠ Живой вес не введён (${noWeight.length}): очередь остановится на добавлении сырья. Введите веса на странице /plan.</div>` : "") +
       `<div class="row"><button id="qgo">▶ Начать очередь</button> <button id="qtry">Проба: одна транзакция</button></div><div class="row">${list}</div>`);
     const go = limit => {
       const state = mhqNewState(run, data.items, {limit, rowsPerPage: data.rows_per_page}, now());

@@ -28,7 +28,8 @@ def plan_page(point: str = "", day: str = "", company: str = "", saved: str = ""
     items = day_plan.plan()                                  # весь сезон: на тысячу позиций уходит около секунды
     day = _clean_day(day) or ""
     sel = day_plan.resolve_selection(items, point, day, company)
-    return day_plan.page_html(items, day_plan.build_tree(items), sel, STYLE, day_plan.template_names(), saved == "1", day_plan.queue_payload(items)["run"])
+    return day_plan.page_html(items, day_plan.build_tree(items), sel, STYLE, day_plan.template_names(), saved == "1",
+                              day_plan.queue_payload(items)["run"], saved == "w")
 
 
 @router.post("/plan/mark")
@@ -39,6 +40,16 @@ def plan_mark(point: str = Form(""), day: str = Form(""), owner: str = Form(""),
         day_plan.mark_item(point, day, owner, part, done == "1")
     back = day_plan.plan_link(vp if vp in day_plan.POINT_ORDER else "", day, vc if vc in day_plan.COMPANY_CODES else "")
     return RedirectResponse(back, status_code=303)
+
+
+@router.post("/plan/weights")
+async def plan_weights_save(request: Request):
+    """Сохраняет живой вес животных по владельцам (поля wk = 'убойник|день|владелец' и wv = вес) и возвращает на ту же ветку дерева."""
+    form = await request.form()
+    day_plan.set_live_weights(day_plan.parse_weight_form(form.getlist("wk"), form.getlist("wv")))
+    day = _clean_day(str(form.get("day", ""))) or ""
+    back = _back(str(form.get("vp", "")), day, str(form.get("vc", "")))
+    return RedirectResponse(back + ("&" if "?" in back else "?") + "saved=w#weights", status_code=303)
 
 
 @router.post("/plan/run")
