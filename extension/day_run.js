@@ -4,6 +4,7 @@
 // Подключается в manifest.json третьим файлом после content.js и template_cleanup.js.
 (function () {
   const DAY_KEY = "mh_day";
+  const Q = typeof mhQueue !== "undefined" ? mhQueue : {takeAuto: () => false, onDayDone: () => false, onDayStop: () => false};   // очередь транзакций (queue_run.js)
   const TTL = 3 * 60 * 60 * 1000;
   const tx = () => { const e = q('input[name="transactionPk"]'); return e ? e.value : ""; };
   const h4s = [...document.querySelectorAll("h4.fieldSetTitle")];
@@ -27,7 +28,7 @@
     const day = () => { const d = mhLoad(DAY_KEY); return d && d.tx === tx() && Date.now() - d.t < TTL ? d : null; };
     const setDay = (stage, raw) => mhSave(DAY_KEY, {tx: tx(), stage, t: Date.now(), raw: raw || (day() || {}).raw || ""});
     const beep = mhBeep;     // сигнал: error_watch.js -> фоновая страница расширения
-    const stop = (html, cls) => { beep("error"); mhEndRun(); mhClear(DAY_KEY); box.insertAdjacentHTML("beforeend", `<div class="xhead ${cls || "warn"}">${html}</div>`); box.style.display = ""; bodyEl.style.display = "none"; };
+    const stop = (html, cls) => { beep("error"); Q.onDayStop(mhClean(html)); mhEndRun(); mhClear(DAY_KEY); box.insertAdjacentHTML("beforeend", `<div class="xhead ${cls || "warn"}">${html}</div>`); box.style.display = ""; bodyEl.style.display = "none"; };
 
     root.appendChild(Object.assign(document.createElement("style"), {textContent:
       "#xday{display:block;width:calc(100% - 4px);box-sizing:border-box;margin:6px 0 8px;padding:10px 14px;font:bold 16px Arial,sans-serif;letter-spacing:.5px;" +
@@ -101,12 +102,14 @@
     const isFrozenPage = () => mhDayIsFrozen(readSection("Вырабатываемая продукция"));
 
     $("xday").onclick = async () => {
+      const auto = Q.takeAuto(tx());                                // true - кнопку нажал скрипт очереди, а не человек
       say("«Весь день»: проверяю акт и транзакцию…");
       const pf = await preflight();
-      if (pf.errors.length) { say("✖ " + pf.errors.map(mhEsc).join("<br>✖ "), "error"); return; }
+      if (pf.errors.length) { say("✖ " + pf.errors.map(mhEsc).join("<br>✖ "), "error"); Q.onDayStop(pf.errors.join("; ")); return; }
       box.innerHTML = `<div class="xhead info">Проверка перед запуском: акт <b>${mhEsc(MH.actLabel)}</b></div>` +
         pf.info.map(x => `<div class="xl ok">✔ ${mhEsc(x)}</div>`).join("") + pf.warns.map(x => `<div class="xl warn">⚠ ${mhEsc(x)}</div>`).join("");
-      if (!confirm(mhDayConfirmText(MH.actLabel, pf))) return;
+      if (auto && pf.warns.length) { Q.onDayStop("предупреждения перед запуском: " + pf.warns.join("; ")); return; }   // сам не подтверждаю: решает человек
+      if (!auto && !confirm(mhDayConfirmText(MH.actLabel, pf))) return;
       mhClear(MH_SAVED_KEY);
       mhMarkRun();
       await rawStep();
@@ -149,6 +152,9 @@
         const mark = async () => {
           const r = await ask("mark_act", {data: {actId: MH.actId, actScope: MH.actScope, [field]: true}});
           if (!r || r.error || r.ok === false) throw new Error((r && r.error) || "нет ответа сервиса");
+          try {          // план дня: какая часть оформлена (парное, пищевая или непищевая заморозка); сбой здесь работу не останавливает
+            await ask("plan_done", {data: {actId: MH.actId, actScope: MH.actScope, lines: readSection("Вырабатываемая продукция"), frozen: isFrozenPage(), tx: tx()}});
+          } catch (e) {}
           return r;
         };
         const mk = $("xmark");
@@ -161,14 +167,14 @@
           };
         };
         const why = mhDayMarkBlocker(mhDayHasSkipped(cards), errs);
-        if (why) { showBtn(why); beep("error"); }
+        if (why) { showBtn(why); beep("error"); Q.onDayStop(why); }
         else {
-          try { await mark(); mk.innerHTML = `✔ Отметка «${label}» поставлена автоматически`; text += `\nОтметка «${label}»: поставлена автоматически`; beep("done"); }
-          catch (e) { showBtn("сервис не принял отметку (" + (e.message || e) + ")"); beep("error"); }
+          try { await mark(); mk.innerHTML = `✔ Отметка «${label}» поставлена автоматически`; text += `\nОтметка «${label}»: поставлена автоматически`; if (!Q.onDayDone(tx())) beep("done"); }
+          catch (e) { showBtn("сервис не принял отметку (" + (e.message || e) + ")"); beep("error"); Q.onDayStop("сервис не принял отметку: " + (e.message || e)); }
         }
         mhEndRun();
       } else {
-        beep("error"); mhEndRun();      // очередь карточек остановилась с ошибкой: итог «Готово» не получен
+        beep("error"); Q.onDayStop("«Весь день» остановился с ошибкой: итог «Готово» не получен"); mhEndRun();      // очередь карточек остановилась с ошибкой: итог «Готово» не получен
       }
     }
   }

@@ -40,6 +40,7 @@ def home_block():
             "<div class='hm-bar'><a class='b' href='/apk'>Отчёт для АПК</a>"
             "<a class='b' href='/sverka'>Отчёт для сверки с бухгалтером</a>"
             "<a class='b' href='/nauka'>Отчёт для научной работы</a>"
+            "<a class='b' href='/plan'>План дня</a>"
             "<a class='b' href='/acts'>Все загруженные акты</a></div>")
 
 
