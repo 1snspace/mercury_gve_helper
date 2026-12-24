@@ -37,16 +37,14 @@ const mhQueue = (function () {
     for (const el of document.body.children) { const b = el.shadowRoot && el.shadowRoot.getElementById("xday"); if (b) return b; }
     return null;
   };
+  // Ссылки меню - javascript:onEnterMenu(...): из мира расширения они сами не работают, их выполняет page_bridge.js (мир страницы)
   const clickMenu = re => {
     const a = [...document.querySelectorAll("a")].find(x => re.test(x.getAttribute("href") || ""));
     if (a) a.click();
     return !!a;
   };
   const openTemplates = () => clickMenu(/onEnterMenu\(\s*true/);
-  const openUnsent = () => {
-    if (clickMenu(/onEnterMenu\(\s*false\s*,\s*3\s*,\s*true/)) return true;
-    try { runInPage("onEnterMenu(false, 3, true);"); return true; } catch (e) { return false; }
-  };
+  const openUnsent = () => clickMenu(/onEnterMenu\(\s*false\s*,\s*3\s*,\s*true/);     // ссылка javascript:... выполняется через page_bridge.js
   const listDiag = () => `заголовок «${listTitle()}», столбцы: ${headers().join(" | ")}, строк: ${rowEls().length}, из них неотправленных: ${document.querySelectorAll("table.emplist td.transactionStatus3").length}`;
   const navButtons = () => [...document.querySelectorAll("#pageNavBlock .pagenavContinuous button")].map(el => ({el, title: el.getAttribute("title") || "", disabled: el.disabled}));
 
