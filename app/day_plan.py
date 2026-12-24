@@ -4,7 +4,9 @@
   fresh   - «Парное»: переработка живых оленей в парное мясо, одна транзакция на владельца;
   food    - «Заморозка пищевая»;
   nonfood - «Заморозка непищевая» (деление на пищевую и непищевую часть есть только у замороженной продукции).
-Порядок в очереди: акты по порядку загрузки, владельцы по порядку в акте, части: парное, пищевая, непищевая.
+Порядок в очереди внутри дня: убойники в фиксированном порядке (Антипаюта, Гыда, Тазовский), в убойнике акты по порядку загрузки,
+владельцы по порядку в акте, части: парное, пищевая, непищевая. Страница /plan показывает дерево «убойник - день - хозяйство»:
+у Тазовского владельцы делятся на ООО «Тазовские олени» (частники) и СПК «Тазовский» (бригады), у Антипаюты и Гыды хозяйство одно.
 
 Что нужно оформить, берётся из актов: парное - если в акте есть парные веса владельца, заморозка - только когда в акте уже есть
 замороженные веса (пока данные от убойного пункта не пришли, заморозка в плане не появляется).
@@ -23,6 +25,19 @@ PARTS = (("fresh", "Парное"), ("food", "Заморозка пищевая"
 PART_KEYS = tuple(k for k, _ in PARTS)
 PART_TITLE = dict(PARTS)
 FROZEN_PARTS = ("food", "nonfood")
+POINT_ORDER = ("antipauta", "gyda", "tazovsky")
+COMPANY_OOO, COMPANY_SPK = "ООО «Тазовские олени»", "СПК «Тазовский»"
+COMPANIES = (("ooo", COMPANY_OOO), ("spk", COMPANY_SPK))
+COMPANY_CODES = tuple(c for c, _ in COMPANIES)
+
+
+def point_rank(point):
+    return POINT_ORDER.index(point) if point in POINT_ORDER else len(POINT_ORDER)
+
+
+def company_of(point, owner_type):
+    """Как в отчёте для сверки с бухгалтером: СПК - только бригады Тазовского, всё остальное - ООО."""
+    return COMPANY_SPK if point == "tazovsky" and owner_type == "spk" else COMPANY_OOO
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS plan_done(
     point TEXT NOT NULL, day TEXT NOT NULL, owner TEXT NOT NULL, part TEXT NOT NULL,
@@ -105,7 +120,7 @@ def owner_needs(act):
 def collect_acts(day=None, since=None):
     """Акты (по порядку загрузки) с владельцами и тем, что по ним нужно оформить. day - один день, since - начиная с даты."""
     out = []
-    for a in sorted(act_store.list_acts(), key=lambda x: (x["date"], x["id"])):
+    for a in sorted(act_store.list_acts(), key=lambda x: (x["date"], point_rank(x["point"]), x["id"])):
         if (day and a["date"] != day) or (since and a["date"] < since):
             continue
         scopes = a["scopes"]
@@ -142,8 +157,10 @@ def build_plan(acts, marks, explicit):
                 if not need:
                     continue
                 done, source, when = _resolve(a["point"], a["date"], o["key"], part, marks, explicit)
+                company = company_of(a["point"], o["owner_type"])
                 items.append({"n": 0, "act_id": a["id"], "point": a["point"], "point_name": act_store.POINT_NAMES.get(a["point"], a["point"]),
                               "day": a["date"], "owner": o["key"], "label": o["label"], "owner_type": o["owner_type"],
+                              "company": company, "company_code": dict((v, k) for k, v in COMPANIES)[company],
                               "part": part, "part_title": PART_TITLE[part], "positions": need["positions"], "kg": need["kg"],
                               "pieces": need["pieces"], "done": done, "source": source, "updated_at": when, "next": False})
     seen_days = {}
@@ -201,6 +218,45 @@ def mark_item(point, day, owner, part, done):
     return True
 
 
+# ------------------------------------------------------------------ дерево «убойник - день - хозяйство»
+def _count(items):
+    done = sum(1 for it in items if it["done"])
+    return {"total": len(items), "done": done, "open": len(items) - done}
+
+
+def build_tree(items):
+    """[{point, point_name, total, done, open, days: [{day, ..., companies: [{code, company, ...}]}]}]; убойники в фиксированном порядке, дни новые сверху."""
+    tree = []
+    for p in sorted({it["point"] for it in items}, key=point_rank):
+        p_items = [it for it in items if it["point"] == p]
+        days = []
+        for d in sorted({it["day"] for it in p_items}, reverse=True):
+            d_items = [it for it in p_items if it["day"] == d]
+            comps = [{"code": code, "company": name, **_count(c)}
+                     for code, name in COMPANIES for c in [[it for it in d_items if it["company_code"] == code]] if c]
+            days.append({"day": d, **_count(d_items), "companies": comps})
+        tree.append({"point": p, "point_name": act_store.POINT_NAMES.get(p, p), **_count(p_items), "days": days})
+    return tree
+
+
+def filter_items(items, point="", day="", company=""):
+    return [it for it in items if (not point or it["point"] == point) and (not day or it["day"] == day)
+            and (not company or it["company_code"] == company)]
+
+
+def resolve_selection(items, point="", day="", company=""):
+    """Приводит выбор в дереве к допустимому: неизвестный убойник, день или хозяйство заменяются значениями по умолчанию."""
+    if not any(it["point"] == point for it in items):
+        point = ""
+    scope = filter_items(items, point)
+    days = days_summary(scope)
+    if day not in {d["day"] for d in days}:
+        day = default_day(days) or ""
+    if not any(it["day"] == day and it["company_code"] == company for it in scope):
+        company = ""
+    return {"point": point, "day": day, "company": company}
+
+
 # ------------------------------------------------------------------ страница
 def _e(s):
     return html.escape(str(s), quote=True)
@@ -227,31 +283,62 @@ def _status(it):
     return "<b class='nx'>▶ следующая</b>" if it["next"] else "в очереди"
 
 
-def _action(it):
+def _action(it, sel):
     fields = "".join(f"<input type='hidden' name='{k}' value='{_e(it[k])}'>" for k in ("point", "day", "owner", "part"))
+    fields += f"<input type='hidden' name='vp' value='{_e(sel['point'])}'><input type='hidden' name='vc' value='{_e(sel['company'])}'>"
     label, value = ("Снять отметку", "0") if it["done"] else ("Отметить готовой", "1")
     return (f"<form method='post' action='/plan/mark' style='margin:0'>{fields}<input type='hidden' name='done' value='{value}'>"
             f"<button>{label}</button></form>")
 
 
-def page_html(items, summary, day, style=""):
-    if not day:
-        return (f"<!doctype html><meta charset='utf-8'><title>План дня</title>{style}<p><a href='/admin'>← на главную</a></p>"
-                "<h1>План дня</h1><p class='err'>Загруженных актов нет.</p>")
-    today_items = [it for it in items if it["day"] == day]
-    done = sum(1 for it in today_items if it["done"])
+def plan_link(point="", day="", company=""):
+    q = "&".join(f"{k}={v}" for k, v in (("point", point), ("day", day), ("company", company)) if v)
+    return "/plan" + (f"?{q}" if q else "")
+
+
+def _progress(n):
+    return f"<small>{n['done']}/{n['total']}</small>"
+
+
+def _tree_html(tree, sel):
+    out = []
+    for p in tree:
+        p_open = " open" if p["point"] == sel["point"] or (not sel["point"] and any(d["day"] == sel["day"] for d in p["days"])) else ""
+        days = []
+        for d in p["days"]:
+            is_sel = d["day"] == sel["day"] and sel["point"] == p["point"]
+            comps = "".join(
+                f"<li class='{'sel' if is_sel and sel['company'] == c['code'] else ''}'>"
+                f"<a href='{plan_link(p['point'], d['day'], c['code'])}'>{_e(c['company'])}</a> {_progress(c)}</li>"
+                for c in d["companies"])
+            days.append(f"<li><details{' open' if is_sel else ''}><summary class='{'sel' if is_sel and not sel['company'] else ''}'>"
+                        f"<a href='{plan_link(p['point'], d['day'])}'>{_fdate(d['day'])}</a> {_progress(d)}"
+                        f"{'' if d['open'] else ' <span class=ok>✔</span>'}</summary><ul>{comps}</ul></details></li>")
+        out.append(f"<li><details{p_open}><summary><b>{_e(p['point_name'])}</b> {_progress(p)}</summary><ul>{''.join(days)}</ul></details></li>")
+    return f"<ul class='tree'>{''.join(out)}</ul>"
+
+
+def page_html(items, tree, sel, style=""):
+    head = f"<!doctype html><meta charset='utf-8'><title>План дня</title>{style}<p><a href='/admin'>← на главную</a></p>"
+    if not sel.get("day"):
+        return head + "<h1>План дня</h1><p class='err'>Загруженных актов нет.</p>"
+    shown = filter_items(items, sel["point"], sel["day"], sel["company"])
+    day_items = [it for it in items if it["day"] == sel["day"]]            # номер в очереди и «следующая» считаются по всему дню
+    cnt = _count(shown)
+    where = " · ".join(x for x in (
+        next((p["point_name"] for p in tree if p["point"] == sel["point"]), "все убойники"),
+        dict(COMPANIES).get(sel["company"], "")) if x)
     rows = "".join(
         f"<tr class='{'dn' if it['done'] else ('cur' if it['next'] else '')}'><td>{it['n']}</td><td>{_e(it['point_name'])}</td>"
-        f"<td>{_e(it['label'])}</td><td>{_e(it['part_title'])}</td><td>{_need_text(it)}</td><td>{_status(it)}</td><td>{_action(it)}</td></tr>"
-        for it in today_items)
-    days = " · ".join(
-        (f"<b>{_fdate(d['day'])}</b>" if d["day"] == day else f"<a href='/plan?day={d['day']}'>{_fdate(d['day'])}</a>")
-        + f" ({d['done']}/{d['total']}{'' if not d['open'] else ', осталось ' + str(d['open'])})" for d in summary)
-    css = ("<style>tr.dn td{color:#777;background:#f3faf3}tr.cur td{background:#fff3cd}.ok{color:#166534}.nx{color:#92400e}small{color:#777}</style>")
-    return (f"<!doctype html><meta charset='utf-8'><title>План дня</title>{style}{css}<p><a href='/admin'>← на главную</a></p>"
-            f"<h1>План дня {_fdate(day)}</h1>"
-            f"<p>Готово <b>{done}</b> из <b>{len(today_items)}</b>, осталось <b>{len(today_items) - done}</b>. "
-            "Очередь идёт по порядку загрузки актов и порядку владельцев в акте; у каждого владельца сначала парное, затем пищевая и непищевая заморозка. "
+        f"<td>{_e(it['company'])}</td><td>{_e(it['label'])}</td><td>{_e(it['part_title'])}</td><td>{_need_text(it)}</td>"
+        f"<td>{_status(it)}</td><td>{_action(it, sel)}</td></tr>" for it in shown)
+    css = ("<style>.pl{display:flex;gap:28px;align-items:flex-start}.pl nav{min-width:300px;max-width:340px}ul.tree,ul.tree ul{list-style:none;padding-left:16px;margin:2px 0}"
+           "ul.tree{padding-left:0}summary{cursor:pointer;padding:2px 4px}.sel{background:#e0e7ff;border-radius:6px}"
+           "tr.dn td{color:#777;background:#f3faf3}tr.cur td{background:#fff3cd}.ok{color:#166534}.nx{color:#92400e}small{color:#777}</style>")
+    return (head + css + f"<h1>План дня {_fdate(sel['day'])}</h1><div class='pl'><nav><b>Хронология убоя</b>{_tree_html(tree, sel)}</nav><div>"
+            f"<h3>{_e(where)}</h3>"
+            f"<p>Готово <b>{cnt['done']}</b> из <b>{cnt['total']}</b>, осталось <b>{cnt['open']}</b> (весь день: {len(day_items)}). "
+            "Очередь идёт по порядку: Антипаюта, Гыда, Тазовский; у каждого владельца сначала парное, затем пищевая и непищевая заморозка. "
             "Отметка «готово» ставится сама после «Весь день» (если без пропусков и ошибок) или вручную кнопкой.</p>"
-            f"<table><tr><th>№</th><th>Убойник</th><th>Владелец</th><th>Транзакция</th><th>По акту</th><th>Состояние</th><th></th></tr>{rows}</table>"
-            f"<h3>Другие дни</h3><p>{days}</p>")
+            f"<table><tr><th>№</th><th>Убойник</th><th>Хозяйство</th><th>Владелец</th><th>Транзакция</th><th>По акту</th><th>Состояние</th><th></th></tr>{rows}</table>"
+            "</div></div>")

@@ -14,11 +14,6 @@ from . import day_plan
 from .home import STYLE
 
 router = APIRouter()
-RECENT_DAYS = 30
-
-
-def _today():
-    return datetime.date.today()
 
 
 def _clean_day(value):
@@ -28,28 +23,22 @@ def _clean_day(value):
         return None
 
 
-def _recent():
-    since = (_today() - datetime.timedelta(days=RECENT_DAYS)).isoformat()
-    items = day_plan.plan(None, since)
-    return items, day_plan.days_summary(items)
-
-
 @router.get("/plan", response_class=HTMLResponse)
-def plan_page(day: str = ""):
-    items, summary = _recent()
-    day = _clean_day(day) or day_plan.default_day(summary)
-    if day and day not in {d["day"] for d in summary}:       # день старше окна «последние дни» или без актов
-        items = items + day_plan.plan(day)
-        summary = day_plan.days_summary(items)
-    return day_plan.page_html(items, summary, day, STYLE)
+def plan_page(point: str = "", day: str = "", company: str = ""):
+    items = day_plan.plan()                                  # весь сезон: на тысячу позиций уходит около секунды
+    day = _clean_day(day) or ""
+    sel = day_plan.resolve_selection(items, point, day, company)
+    return day_plan.page_html(items, day_plan.build_tree(items), sel, STYLE)
 
 
 @router.post("/plan/mark")
-def plan_mark(point: str = Form(""), day: str = Form(""), owner: str = Form(""), part: str = Form(""), done: str = Form("1")):
+def plan_mark(point: str = Form(""), day: str = Form(""), owner: str = Form(""), part: str = Form(""), done: str = Form("1"),
+              vp: str = Form(""), vc: str = Form("")):
     day = _clean_day(day) or ""
     if day:
         day_plan.mark_item(point, day, owner, part, done == "1")
-    return RedirectResponse(f"/plan?day={day}", status_code=303)
+    back = day_plan.plan_link(vp if vp in day_plan.POINT_ORDER else "", day, vc if vc in day_plan.COMPANY_CODES else "")
+    return RedirectResponse(back, status_code=303)
 
 
 @router.post("/api/plan_done")

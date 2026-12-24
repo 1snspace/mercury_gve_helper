@@ -73,11 +73,17 @@ def test_total_only_act_is_one_owner(day):
 
 def test_queue_order_and_numbers(day):
     items = dp.plan("2026-12-10")
-    assert keys(items) == [("tazovsky", "br", "fresh"), ("tazovsky", "br", "food"), ("tazovsky", "br", "nonfood"),
-                           ("tazovsky", "pr", "fresh"), ("antipauta", "iv", "fresh")]
+    assert keys(items) == [("antipauta", "iv", "fresh"), ("tazovsky", "br", "fresh"), ("tazovsky", "br", "food"),
+                           ("tazovsky", "br", "nonfood"), ("tazovsky", "pr", "fresh")]       # убойники в фиксированном порядке, хотя Тазовский загружен первым
     assert [it["n"] for it in items] == [1, 2, 3, 4, 5]
-    assert [it["part_title"] for it in items[:3]] == ["Парное", "Заморозка пищевая", "Заморозка непищевая"]    # порядок: парное, пищевая, непищевая
+    assert [it["part_title"] for it in items[1:4]] == ["Парное", "Заморозка пищевая", "Заморозка непищевая"]    # порядок: парное, пищевая, непищевая
     assert [it["next"] for it in items] == [True, False, False, False, False]
+
+
+def test_fixed_point_order_inside_a_day(day, db):
+    db.save_act(make_act(point="gyda", date="2026-12-10", fingerprint="g2", scopes={"x": owner("Петров", "private", {"Оленина, овал": r(2, 100.0)})}), "g2.xlsx")
+    assert [it["point"] for it in dp.plan("2026-12-10")] == ["antipauta", "gyda", "tazovsky", "tazovsky", "tazovsky", "tazovsky"]
+    assert dp.point_rank("antipauta") < dp.point_rank("gyda") < dp.point_rank("tazovsky") < dp.point_rank("новый-убойник")
 
 
 def test_numbering_restarts_each_day(day):
@@ -120,12 +126,12 @@ def test_manual_undo_overrides_old_mark(day):
 
 
 def test_next_item_moves_forward_as_work_is_done(day):
+    dp.set_done("antipauta", "2026-12-10", "iv", "fresh", True)
     dp.set_done("tazovsky", "2026-12-10", "br", "fresh", True)
     dp.set_done("tazovsky", "2026-12-10", "br", "food", True)
     items = dp.plan("2026-12-10")
-    assert [it["next"] for it in items] == [False, False, True, False, False]
-    for part in ("nonfood",):
-        dp.set_done("tazovsky", "2026-12-10", "br", part, True)
+    assert [it["next"] for it in items] == [False, False, False, True, False]
+    dp.set_done("tazovsky", "2026-12-10", "br", "nonfood", True)
     assert next(it for it in dp.plan("2026-12-10") if it["next"])["owner"] == "pr"
 
 
@@ -173,20 +179,104 @@ def test_days_summary_and_default_day(day):
     assert dp.default_day(mixed) == "2026-12-09"                  # неоформленное за прошлые дни важнее
 
 
-def test_page_shows_queue_progress_and_actions(day):
+# ---------- хозяйства, дерево и выбор ----------
+
+@pytest.mark.parametrize("point,otype,company", [("tazovsky", "spk", dp.COMPANY_SPK), ("tazovsky", "private", dp.COMPANY_OOO),
+                                                 ("antipauta", "spk", dp.COMPANY_OOO), ("gyda", "private", dp.COMPANY_OOO), ("tazovsky", "", dp.COMPANY_OOO)])
+def test_company_of(point, otype, company):
+    assert dp.company_of(point, otype) == company
+
+
+def test_company_rule_is_the_same_as_in_the_accountant_report():
+    from app import recon_report
+    for point in ("tazovsky", "antipauta", "gyda"):
+        for otype in ("spk", "private", ""):
+            assert ("СПК" in dp.company_of(point, otype)) == ("СПК" in recon_report._company(point, otype))
+
+
+def test_tree_points_days_and_companies(day):
+    dp.set_done("tazovsky", "2026-12-10", "br", "fresh", True)
+    tree = dp.build_tree(dp.plan())
+    assert [p["point"] for p in tree] == ["antipauta", "gyda", "tazovsky"]                    # фиксированный порядок
+    taz = tree[2]
+    assert (taz["total"], taz["done"], taz["open"]) == (4, 1, 3)
+    assert [d["day"] for d in taz["days"]] == ["2026-12-10"]
+    comps = {c["code"]: (c["company"], c["total"], c["done"]) for c in taz["days"][0]["companies"]}
+    assert comps == {"ooo": (dp.COMPANY_OOO, 1, 0), "spk": (dp.COMPANY_SPK, 3, 1)}           # частник - ООО, бригада - СПК
+    assert [c["code"] for c in tree[0]["days"][0]["companies"]] == ["ooo"]                    # у Антипаюты одно хозяйство
+
+
+def test_tree_days_are_newest_first(db):
+    for d in ("2026-12-01", "2026-12-03", "2026-12-02"):
+        db.save_act(make_act(point="gyda", date=d, fingerprint=d, scopes={"a": owner("И", "private", {"Оленина, овал": r(1, 50.0)})}), "a.xlsx")
+    assert [d["day"] for d in dp.build_tree(dp.plan())[0]["days"]] == ["2026-12-03", "2026-12-02", "2026-12-01"]
+
+
+def test_filter_items(day):
+    items = dp.plan()
+    assert len(dp.filter_items(items)) == 7
+    assert len(dp.filter_items(items, point="tazovsky")) == 4
+    assert len(dp.filter_items(items, point="tazovsky", day="2026-12-10", company="spk")) == 3
+    assert len(dp.filter_items(items, day="2026-12-10")) == 5
+    assert dp.filter_items(items, point="gyda", company="spk") == []
+
+
+def test_resolve_selection_defaults_and_validation(day):
+    items = dp.plan()
+    assert dp.resolve_selection(items) == {"point": "", "day": "2026-12-10", "company": ""}
+    assert dp.resolve_selection(items, "tazovsky", "2026-12-10", "spk") == {"point": "tazovsky", "day": "2026-12-10", "company": "spk"}
+    assert dp.resolve_selection(items, "gyda") == {"point": "gyda", "day": "2026-12-09", "company": ""}         # у Гыды только 09.12
+    assert dp.resolve_selection(items, "gyda", "2026-12-10") == {"point": "gyda", "day": "2026-12-09", "company": ""}
+    assert dp.resolve_selection(items, "tazovsky", "2026-12-10", "xxx")["company"] == ""
+    assert dp.resolve_selection(items, "antipauta", "2026-12-10", "spk")["company"] == ""                     # СПК у Антипаюты нет
+    assert dp.resolve_selection(items, "нет-такого")["point"] == ""
+    assert dp.resolve_selection([], "tazovsky") == {"point": "", "day": "", "company": ""}
+
+
+def sel_of(items, **kw):
+    return dp.resolve_selection(items, **kw)
+
+
+def test_page_shows_the_selected_branch_and_hides_the_rest(day):
     dp.set_done("tazovsky", "2026-12-10", "br", "fresh", True)
     items = dp.plan()
-    page = dp.page_html(items, dp.days_summary(items), "2026-12-10", "<style></style>")
-    assert "План дня 10.12.2026" in page and "Готово <b>1</b> из <b>5</b>, осталось <b>4</b>" in page
-    assert page.count("▶ следующая") == 1 and "✔ готово" in page
-    assert "Заморозка пищевая" in page and "Заморозка непищевая" in page and "позиций: 2 · 509.00 кг" in page
-    assert "action='/plan/mark'" in page and "name='done' value='0'" in page and "name='done' value='1'" in page
-    assert "<a href='/plan?day=2026-12-09'>09.12.2026</a> (0/2, осталось 2)" in page
+    sel = sel_of(items, point="tazovsky", day="2026-12-10", company="spk")
+    page = dp.page_html(items, dp.build_tree(items), sel, "<style></style>")
+    assert "План дня 10.12.2026" in page and "<h3>Тазовский · СПК «Тазовский»</h3>" in page
+    assert "Готово <b>1</b> из <b>3</b>, осталось <b>2</b> (весь день: 5)" in page
+    assert "Бригада № 5" in page and "Частник" not in page and "Иванов" not in page            # частник и Антипаюта не в выбранной ветке
+    assert page.count("▶ следующая") == 0                                                       # следующая в этом дне - Антипаюта, её здесь нет
+    assert "Заморозка пищевая" in page and "позиций: 2 · 509.00 кг" in page
+
+
+def test_page_tree_links_and_progress(day):
+    items = dp.plan()
+    page = dp.page_html(items, dp.build_tree(items), sel_of(items, point="tazovsky", day="2026-12-10"), "")
+    assert "<a href='/plan?point=tazovsky&day=2026-12-10'>10.12.2026</a> <small>0/4</small>" in page
+    assert "<a href='/plan?point=tazovsky&day=2026-12-10&company=spk'>СПК «Тазовский»</a> <small>0/3</small>" in page
+    assert "<a href='/plan?point=tazovsky&day=2026-12-10&company=ooo'>ООО «Тазовские олени»</a> <small>0/1</small>" in page
+    assert page.index("Антипаюта") < page.index("Гыда") < page.index("Тазовский")                  # порядок убойников в дереве
+    assert "<details open><summary class='sel'><a href='/plan?point=tazovsky&day=2026-12-10'>" in page   # выбранный день раскрыт и подсвечен
+
+
+def test_page_whole_day_shows_all_points_in_queue_order(day):
+    items = dp.plan()
+    page = dp.page_html(items, dp.build_tree(items), sel_of(items), "")
+    assert "<h3>все убойники</h3>" in page and page.count("▶ следующая") == 1
+    assert page.index("Иванов") < page.index("Бригада № 5")                                       # Антипаюта раньше Тазовского
+    assert "name='vp' value=''" in page and "name='vc' value=''" in page
+
+
+def test_manual_mark_form_remembers_the_view(day):
+    items = dp.plan()
+    page = dp.page_html(items, dp.build_tree(items), sel_of(items, point="tazovsky", day="2026-12-10", company="spk"), "")
+    assert "name='vp' value='tazovsky'" in page and "name='vc' value='spk'" in page
+    assert "action='/plan/mark'" in page and "name='done' value='1'" in page
 
 
 def test_page_escapes_names_and_handles_no_acts(db):
     db.save_act(make_act(point="tazovsky", date="2026-12-10", scopes={"<x>": owner("<b>Ива'нов</b>", "private", {"Оленина, овал": r(1, 50.0)})}), "a.xlsx")
     items = dp.plan()
-    page = dp.page_html(items, dp.days_summary(items), "2026-12-10")
+    page = dp.page_html(items, dp.build_tree(items), sel_of(items), "")
     assert "&lt;b&gt;Ива&#x27;нов&lt;/b&gt;" in page and "<b>Ива'нов</b>" not in page and "value='&lt;x&gt;'" in page
-    assert "Загруженных актов нет" in dp.page_html([], [], None)
+    assert "Загруженных актов нет" in dp.page_html([], [], sel_of([]))
