@@ -125,6 +125,71 @@ def group_title(point, code):
     return name if point != "tazovsky" else f"{name} · {dict(COMPANIES)[code]}"
 
 
+# ------------------------------------------------------------------ запуск очереди в Меркурии
+# Режимы: «зарезка» - только парное, «заморозка» - пищевая и непищевая часть. Очередь - все владельцы одного убойника за один день акта;
+# запрос хранится в таблице plan_run (одна строка), расширение забирает его на странице Меркурия и начинает по кнопке.
+MODES = {"fresh": ("Зарезка", ("fresh",)), "frozen": ("Заморозка", ("food", "nonfood"))}
+RUN_SCHEMA = """CREATE TABLE IF NOT EXISTS plan_run(
+    id INTEGER PRIMARY KEY CHECK (id = 1), point TEXT NOT NULL, day TEXT NOT NULL, mode TEXT NOT NULL, created_at TEXT)"""
+
+
+def _rconn():
+    c = act_store._conn()
+    c.execute(RUN_SCHEMA)
+    c.commit()
+    return c
+
+
+def run_items(point, day, mode, items=None):
+    """Неоформленные транзакции запуска в порядке очереди: у каждого владельца пищевая часть раньше непищевой."""
+    parts = MODES[mode][1]
+    items = plan(day) if items is None else items
+    return [it for it in items if it["point"] == point and it["day"] == day and it["part"] in parts and not it["done"]]
+
+
+def mode_counts(items, point, day):
+    """{режим: сколько ещё не оформлено} по убойнику и дню (оба хозяйства вместе)."""
+    return {m: len(run_items(point, day, m, items)) for m in MODES}
+
+
+def set_run(point, day, mode):
+    """Запомнить запрос на запуск. False, если нечего запускать (нет такого режима или все транзакции уже готовы)."""
+    if point not in POINT_ORDER or mode not in MODES or not run_items(point, day, mode):
+        return False
+    now = datetime.datetime.now().strftime("%d.%m.%Y %H:%M")
+    with _rconn() as c:
+        c.execute("""INSERT INTO plan_run(id, point, day, mode, created_at) VALUES(1,?,?,?,?)
+                     ON CONFLICT(id) DO UPDATE SET point=excluded.point, day=excluded.day, mode=excluded.mode, created_at=excluded.created_at""",
+                  (point, day, mode, now))
+    return True
+
+
+def get_run():
+    with _rconn() as c:
+        r = c.execute("SELECT point, day, mode, created_at FROM plan_run WHERE id=1").fetchone()
+    if not r:
+        return None
+    return {"point": r["point"], "point_name": act_store.POINT_NAMES.get(r["point"], r["point"]), "day": r["day"], "mode": r["mode"],
+            "mode_title": MODES[r["mode"]][0], "created_at": r["created_at"]}
+
+
+def clear_run():
+    with _rconn() as c:
+        c.execute("DELETE FROM plan_run")
+
+
+def queue_payload(items=None):
+    """Что получает расширение: запрос и транзакции, которые ещё не оформлены (на момент запроса)."""
+    run = get_run()
+    if not run:
+        return {"run": None, "items": [], "rows_per_page": TEMPLATE_ROWS_PER_PAGE}
+    its = run_items(run["point"], run["day"], run["mode"], items)
+    run = dict(run, total=len(its))
+    return {"run": run, "items": [{k: it[k] for k in ("n", "point", "point_name", "day", "owner", "label", "company", "part", "part_title",
+                                                       "template", "act_id", "act_scope", "act_label")} for it in its],
+            "rows_per_page": TEMPLATE_ROWS_PER_PAGE}
+
+
 def set_done(point, day, owner, part, done=True, tx=""):
     """Поставить или снять отметку «транзакция оформлена»."""
     if part not in PART_KEYS:
@@ -202,7 +267,8 @@ def collect_acts(day=None, since=None):
         owners = []
         for s in real:
             needs = owner_needs(act_store.get_act(a["id"], s["key"]))
-            owners.append({"key": s["key"], "label": s["label"] or "Все владельцы", "owner_type": s["owner_type"], "needs": needs})
+            act_label = a["label"] + (f" · {s['label']}" if s["label"] and not statuses.is_total(s["key"]) else "")   # как подпись акта в окне расширения
+            owners.append({"key": s["key"], "label": s["label"] or "Все владельцы", "owner_type": s["owner_type"], "needs": needs, "act_label": act_label})
         out.append({"id": a["id"], "point": a["point"], "date": a["date"], "label": a["label"], "owners": owners})
     return out
 
@@ -232,7 +298,7 @@ def build_plan(acts, marks, explicit, templates=None):
                     continue
                 done, source, when = _resolve(a["point"], a["date"], o["key"], part, marks, explicit)
                 company = company_of(a["point"], o["owner_type"])
-                items.append({"n": 0, "act_id": a["id"], "point": a["point"], "point_name": act_store.POINT_NAMES.get(a["point"], a["point"]),
+                items.append({"n": 0, "act_id": a["id"], "act_scope": o["key"], "act_label": o["act_label"], "point": a["point"], "point_name": act_store.POINT_NAMES.get(a["point"], a["point"]),
                               "day": a["date"], "owner": o["key"], "label": o["label"], "owner_type": o["owner_type"],
                               "company": company, "company_code": dict((v, k) for k, v in COMPANIES)[company],
                               "template": template_for(a["point"], dict((v, k) for k, v in COMPANIES)[company], part, templates),
@@ -426,7 +492,29 @@ def _templates_html(templates, sel):
             f"<table style='width:100%'><tr><th></th>{head}</tr>{rows}</table><p><button>Сохранить названия</button></p></form></details>")
 
 
-def page_html(items, tree, sel, style="", templates=None, saved=False):
+def _runbar_html(items, sel, run):
+    pending = ""
+    if run:
+        pending = (f"<p class='runpending'>⏳ Ждёт запуска в Меркурии: <b>{_e(run['point_name'])} · {_fdate(run['day'])} · {_e(run['mode_title'].lower())}</b> "
+                   f"(осталось {_e(run.get('total', ''))}). Откройте в Меркурии список шаблонов: в окне расширения появится кнопка начала. "
+                   "<form method='post' action='/plan/run/clear' style='display:inline'>"
+                   f"<input type='hidden' name='day' value='{_e(sel['day'])}'><input type='hidden' name='vp' value='{_e(sel['point'])}'>"
+                   f"<input type='hidden' name='vc' value='{_e(sel['company'])}'><button>Отменить</button></form></p>")
+    if not sel["point"]:
+        return pending + "<p><small>Чтобы запустить очередь, выберите в дереве убойника и день.</small></p>"
+    counts = mode_counts(items, sel["point"], sel["day"])
+    buttons = ""
+    for mode, (title, _) in MODES.items():
+        n = counts[mode]
+        buttons += (f"<form method='post' action='/plan/run' style='display:inline'><input type='hidden' name='point' value='{_e(sel['point'])}'>"
+                    f"<input type='hidden' name='day' value='{_e(sel['day'])}'><input type='hidden' name='mode' value='{mode}'>"
+                    f"<input type='hidden' name='vp' value='{_e(sel['point'])}'><input type='hidden' name='vc' value='{_e(sel['company'])}'>"
+                    f"<button{'' if n else ' disabled'}>▶ {title}: осталось {n}</button></form> ")
+    return (pending + f"<p class='runbar'><b>Запуск в Меркурии</b> ({_e(act_store.POINT_NAMES.get(sel['point'], sel['point']))} · {_fdate(sel['day'])}, "
+            f"все владельцы дня): {buttons}</p>")
+
+
+def page_html(items, tree, sel, style="", templates=None, saved=False, run=None):
     head = f"<!doctype html><meta charset='utf-8'><title>План дня</title>{style}<p><a href='/admin'>← на главную</a></p>"
     if not sel.get("day"):
         return head + "<h1>План дня</h1><p class='err'>Загруженных актов нет.</p>"
@@ -448,6 +536,7 @@ def page_html(items, tree, sel, style="", templates=None, saved=False):
             f"<p>Готово <b>{cnt['done']}</b> из <b>{cnt['total']}</b>, осталось <b>{cnt['open']}</b> (весь день: {len(day_items)}). "
             "Очередь идёт по порядку: Антипаюта, Гыда, Тазовский; у каждого владельца сначала парное, затем пищевая и непищевая заморозка. "
             "Отметка «готово» ставится сама после «Весь день» (если без пропусков и ошибок) или вручную кнопкой.</p>"
+            f"{_runbar_html(items, sel, run)}"
             f"<table><tr><th>№</th><th>Убойник</th><th>Хозяйство</th><th>Владелец</th><th>Транзакция</th><th>Шаблон Меркурия</th><th>По акту</th><th>Состояние</th><th></th></tr>{rows}</table>"
             f"{'<p class=ok>✔ Названия шаблонов сохранены.</p>' if saved else ''}{_templates_html(templates or DEFAULT_TEMPLATES, sel)}"
             "</div></div>")

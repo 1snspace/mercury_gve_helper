@@ -372,3 +372,104 @@ def test_page_has_an_editable_template_table(day):
     assert "Названия шаблонов сохранены" not in page
     saved = dp.page_html(items, dp.build_tree(items), sel_of(items), "", None, True)
     assert "Названия шаблонов сохранены" in saved and "value='правильное пример'" in saved           # без переданных названий - значения по умолчанию
+
+
+# ---------- запуск очереди в Меркурии ----------
+
+def keys2(items):
+    return [(it["owner"], it["part"]) for it in items]
+
+
+def test_fresh_run_takes_every_owner_of_the_day(day):
+    assert keys2(dp.run_items("tazovsky", "2026-12-10", "fresh")) == [("br", "fresh"), ("pr", "fresh")]
+
+
+def test_frozen_run_is_food_then_nonfood_for_each_owner(db):
+    db.save_act(make_act(point="tazovsky", date="2026-12-16", scopes={
+        "a": owner("Бригада № 1", "spk", {"Оленина, овал": r(1, 100.0, 1, 95.0), "Шкуры, овал «»": r(1, 10.0, 1, 9.0)}),
+        "b": owner("Бригада № 2", "spk", {"Оленина, овал": r(1, 80.0, 1, 76.0), "Шкуры, овал «»": r(1, 8.0, 1, 7.0)})}), "t.xlsx")
+    assert keys2(dp.run_items("tazovsky", "2026-12-16", "frozen")) == [("a", "food"), ("a", "nonfood"), ("b", "food"), ("b", "nonfood")]
+
+
+def test_done_transactions_are_not_in_the_run(day):
+    dp.set_done("tazovsky", "2026-12-10", "br", "food", True)
+    assert keys2(dp.run_items("tazovsky", "2026-12-10", "frozen")) == [("br", "nonfood")]
+    dp.set_done("tazovsky", "2026-12-10", "br", "fresh", True)
+    assert keys2(dp.run_items("tazovsky", "2026-12-10", "fresh")) == [("pr", "fresh")]
+
+
+def test_other_points_and_days_are_not_mixed_in(day):
+    assert dp.run_items("antipauta", "2026-12-10", "frozen") == []
+    assert [it["point"] for it in dp.run_items("gyda", "2026-12-09", "frozen")] == ["gyda"]
+    assert dp.run_items("tazovsky", "2026-12-09", "fresh") == []
+
+
+def test_mode_counts(day):
+    assert dp.mode_counts(dp.plan(), "tazovsky", "2026-12-10") == {"fresh": 2, "frozen": 2}
+    assert dp.mode_counts(dp.plan(), "antipauta", "2026-12-10") == {"fresh": 1, "frozen": 0}
+
+
+def test_run_request_is_stored_replaced_and_cleared(day):
+    assert dp.get_run() is None
+    assert dp.set_run("tazovsky", "2026-12-10", "frozen") is True
+    run = dp.get_run()
+    assert (run["point"], run["day"], run["mode"], run["mode_title"], run["point_name"]) == ("tazovsky", "2026-12-10", "frozen", "Заморозка", "Тазовский")
+    assert dp.set_run("antipauta", "2026-12-10", "fresh") is True
+    assert dp.get_run()["point"] == "antipauta"                     # новый запрос заменяет прежний
+    dp.clear_run()
+    assert dp.get_run() is None
+
+
+def test_run_request_is_refused_when_there_is_nothing_to_do(day):
+    assert dp.set_run("antipauta", "2026-12-10", "frozen") is False     # заморозки у Антипаюты нет
+    assert dp.set_run("tazovsky", "2026-12-10", "everything") is False
+    assert dp.set_run("nowhere", "2026-12-10", "fresh") is False
+    assert dp.set_run("tazovsky", "2026-12-11", "fresh") is False
+    dp.set_done("tazovsky", "2026-12-10", "br", "fresh", True)
+    dp.set_done("tazovsky", "2026-12-10", "pr", "fresh", True)
+    assert dp.set_run("tazovsky", "2026-12-10", "fresh") is False       # всё уже оформлено
+    assert dp.get_run() is None
+
+
+def test_queue_payload_for_the_extension(day):
+    assert dp.queue_payload() == {"run": None, "items": [], "rows_per_page": 20}
+    dp.set_run("tazovsky", "2026-12-10", "frozen")
+    p = dp.queue_payload()
+    assert p["run"]["total"] == 2 and p["rows_per_page"] == 20
+    first = p["items"][0]
+    assert first == {"n": 3, "point": "tazovsky", "point_name": "Тазовский", "day": "2026-12-10", "owner": "br", "label": "Бригада № 5",
+                     "company": "СПК «Тазовский»", "part": "food", "part_title": "Заморозка пищевая", "template": "заморозка пищ 2026 год",
+                     "act_id": first["act_id"], "act_scope": "br", "act_label": "Тазовский 10.12.2026 · Бригада № 5"}
+    assert [i["part"] for i in p["items"]] == ["food", "nonfood"]
+
+
+def test_payload_reflects_progress_made_after_the_request(day):
+    dp.set_run("tazovsky", "2026-12-10", "frozen")
+    dp.set_done("tazovsky", "2026-12-10", "br", "food", True)
+    p = dp.queue_payload()
+    assert p["run"]["total"] == 1 and [i["part"] for i in p["items"]] == ["nonfood"]
+
+
+def test_act_label_without_owner_suffix_for_an_act_without_owners(day):
+    dp.set_run("gyda", "2026-12-09", "frozen")
+    assert dp.queue_payload()["items"][0]["act_label"] == "Гыда 09.12.2026"
+
+
+def test_run_bar_shows_counts_and_disables_empty_modes(day):
+    items = dp.plan()
+    sel = sel_of(items, point="antipauta", day="2026-12-10")
+    page = dp.page_html(items, dp.build_tree(items), sel, "")
+    assert "▶ Зарезка: осталось 1" in page and "<button disabled>▶ Заморозка: осталось 0" in page
+    assert "action='/plan/run'" in page and "name='mode' value='fresh'" in page and "name='mode' value='frozen'" in page
+    taz = dp.page_html(items, dp.build_tree(items), sel_of(items, point="tazovsky", day="2026-12-10"), "")
+    assert "▶ Зарезка: осталось 2" in taz and "▶ Заморозка: осталось 2" in taz and "все владельцы дня" in taz
+
+
+def test_run_bar_needs_a_point_and_shows_the_pending_run(day):
+    items = dp.plan()
+    page = dp.page_html(items, dp.build_tree(items), sel_of(items), "")
+    assert "action='/plan/run'" not in page and "выберите в дереве убойника и день" in page
+    dp.set_run("tazovsky", "2026-12-10", "frozen")
+    run = dp.queue_payload()["run"]
+    page = dp.page_html(items, dp.build_tree(items), sel_of(items, point="tazovsky", day="2026-12-10"), "", None, False, run)
+    assert "Ждёт запуска в Меркурии: <b>Тазовский · 10.12.2026 · заморозка</b> (осталось 2)" in page and "action='/plan/run/clear'" in page

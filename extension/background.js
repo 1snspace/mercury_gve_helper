@@ -61,6 +61,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     expected: async () => unwrap(await call("/api/expected", post(msg.card))),
     mark_act: async () => unwrap(await call("/admin/api/mark-act", post(msg.data))),
     plan_done: async () => unwrap(await call("/api/plan_done", post(msg.data))),
+    plan_queue: async () => unwrap(await call("/api/plan_queue")),
     acts: async () => unwrap(await call("/api/acts"))
   };
   if (routes[msg.type]) {

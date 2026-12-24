@@ -133,3 +133,31 @@ def test_plan_json_has_template_names(day):
     items = payload(plan.api_plan(day="2026-12-10"))["items"]
     assert [it["template"] for it in items] == ["правильное пример", "свежее за 2026 год", "заморозка пищ 2026 год",
                                                "заморозка непищ за 2026 год", "Семен всех зарезать"]
+
+
+# ---------- запуск очереди ----------
+
+def test_run_request_from_the_page(day):
+    resp = plan.plan_run(point="tazovsky", day="2026-12-10", mode="frozen", vp="tazovsky", vc="spk")
+    assert resp.status_code == 303 and resp.headers["location"] == "/plan?point=tazovsky&day=2026-12-10&company=spk"
+    assert day_plan.get_run()["mode"] == "frozen"
+    page = plan.plan_page(point="tazovsky", day="2026-12-10")
+    assert "Ждёт запуска в Меркурии" in page and "▶ Заморозка: осталось 2" in page
+    plan.plan_run_clear(day="2026-12-10", vp="tazovsky", vc="")
+    assert day_plan.get_run() is None and "Ждёт запуска" not in plan.plan_page(point="tazovsky", day="2026-12-10")
+
+
+def test_run_request_junk_is_ignored(day):
+    resp = plan.plan_run(point="tazovsky", day="вчера", mode="frozen", vp="x&y", vc="<b>")
+    assert resp.headers["location"] == "/plan" and day_plan.get_run() is None
+    plan.plan_run(point="tazovsky", day="2026-12-10", mode="всё", vp="", vc="")
+    plan.plan_run(point="antipauta", day="2026-12-10", mode="frozen", vp="", vc="")          # у Антипаюты заморозки нет
+    assert day_plan.get_run() is None
+
+
+def test_queue_api_for_the_extension(day):
+    assert payload(plan.api_plan_queue()) == {"run": None, "items": [], "rows_per_page": 20}
+    plan.plan_run(point="tazovsky", day="2026-12-10", mode="fresh", vp="", vc="")
+    data = payload(plan.api_plan_queue())
+    assert data["run"]["mode"] == "fresh" and data["run"]["total"] == 2
+    assert [(i["owner"], i["part"], i["template"]) for i in data["items"]] == [("br", "fresh", "свежее за 2026 год"), ("pr", "fresh", "Семен всех зарезать")]

@@ -28,7 +28,7 @@ def plan_page(point: str = "", day: str = "", company: str = "", saved: str = ""
     items = day_plan.plan()                                  # весь сезон: на тысячу позиций уходит около секунды
     day = _clean_day(day) or ""
     sel = day_plan.resolve_selection(items, point, day, company)
-    return day_plan.page_html(items, day_plan.build_tree(items), sel, STYLE, day_plan.template_names(), saved == "1")
+    return day_plan.page_html(items, day_plan.build_tree(items), sel, STYLE, day_plan.template_names(), saved == "1", day_plan.queue_payload(items)["run"])
 
 
 @router.post("/plan/mark")
@@ -39,6 +39,31 @@ def plan_mark(point: str = Form(""), day: str = Form(""), owner: str = Form(""),
         day_plan.mark_item(point, day, owner, part, done == "1")
     back = day_plan.plan_link(vp if vp in day_plan.POINT_ORDER else "", day, vc if vc in day_plan.COMPANY_CODES else "")
     return RedirectResponse(back, status_code=303)
+
+
+@router.post("/plan/run")
+def plan_run(point: str = Form(""), day: str = Form(""), mode: str = Form(""), vp: str = Form(""), vc: str = Form("")):
+    """Запрос на запуск очереди в Меркурии: убойник, день, режим (зарезка или заморозка)."""
+    day = _clean_day(day) or ""
+    if day:
+        day_plan.set_run(point, day, mode)
+    return RedirectResponse(_back(vp, day, vc), status_code=303)
+
+
+@router.post("/plan/run/clear")
+def plan_run_clear(day: str = Form(""), vp: str = Form(""), vc: str = Form("")):
+    day_plan.clear_run()
+    return RedirectResponse(_back(vp, _clean_day(day) or "", vc), status_code=303)
+
+
+def _back(vp, day, vc):
+    return day_plan.plan_link(vp if vp in day_plan.POINT_ORDER else "", day, vc if vc in day_plan.COMPANY_CODES else "")
+
+
+@router.get("/api/plan_queue")
+def api_plan_queue():
+    """Очередь для расширения (этап 2): запрос на запуск и транзакции, которые ещё не оформлены."""
+    return JSONResponse(day_plan.queue_payload())
 
 
 @router.post("/plan/templates")
