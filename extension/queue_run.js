@@ -1,6 +1,6 @@
 // ===== Меркурий-помощник: очередь транзакций =====
 // Берёт у сервиса запрос на запуск (убойник, день, зарезка или заморозка) и по очереди для каждой транзакции:
-// находит шаблон в списке шаблонов Меркурия -> нажимает «Создать транзакцию» -> запускает «ВЕСЬ ДЕНЬ» (day_run.js) -> следующий шаблон.
+// находит шаблон в списке шаблонов Меркурия -> нажимает «Создать транзакцию» -> запускает «АВТОЗАПОЛНЕНИЕ» (day_run.js) -> следующий шаблон.
 // «Оформить» не нажимает. Когда всё готово: звук, список «Заявки - Неотправленные» и подсветка созданных транзакций цветом по части
 // (парное / заморозка пищевая / заморозка непищевая) с подписью «кому и за какую дату».
 // Подключается в manifest.json после queue_logic.js и до day_run.js; чистая логика и тесты - в queue_logic.js и tests_js/queue_logic.test.js.
@@ -85,14 +85,20 @@ const mhQueue = (function () {
     let html = `<div class="line"><b>${esc(run.point_name || "")} · ${esc(mhqDate(run.day))} · ${esc((run.mode_title || "").toLowerCase())}</b></div>` +
       `<div class="line info">${esc(mhqProgressText(st))}</div>`;
     if (st.paused) html += `<div class="line error">⏸ ${esc(st.paused)}</div>` +
-      `<div class="line muted">Решите на странице вручную. Если транзакция уже создана, нажмите «▶ ВЕСЬ ДЕНЬ»: очередь продолжится сама. ` +
-      `Иначе — «Повторить шаг».</div><div class="row"><button id="qretry">Повторить шаг</button> <button id="qstop">Остановить очередь</button></div>`;
+      `<div class="line muted">Решите на странице вручную (например, добавьте в транзакцию нужную продукцию) и нажмите «▶ Продолжить»: ` +
+      `очередь заново запустит «▶ АВТОЗАПОЛНЕНИЕ» этой транзакции. Нажать «▶ АВТОЗАПОЛНЕНИЕ» самому тоже можно: очередь продолжится сама.</div>` +
+      `<div class="row"><button id="qretry">▶ Продолжить</button> <button id="qstop">Остановить очередь</button></div>`;
     else html += `<div class="row"><button id="qstop">Остановить очередь</button></div>`;
     html += `<div class="row">${itemsHtml(st)}</div>`;
     setPanel(html);
     const stop = panel.getElementById("qstop"), retry = panel.getElementById("qretry");
     if (stop) stop.onclick = () => stopQueue();
-    if (retry) retry.onclick = () => { save(mhqResume(load() || st, now())); step(); };
+    if (retry) retry.onclick = () => {
+      const next = save(mhqResume(load() || st, now()));
+      const go = mhqRetryTarget(next, txPk(), isTransactionPage());      // очередь на этапе заполнения, а открыта другая страница: возвращаемся к транзакции
+      if (go) { location.href = go; return; }
+      step();
+    };
   }
 
   function stopQueue() {
@@ -174,9 +180,9 @@ const mhQueue = (function () {
   }
 
   async function stepFill(st, cur) {
-    if (!isTransactionPage() || st.fillStarted) return;         // на других страницах и после запуска «Весь день» ведёт сам day_run.js
+    if (!isTransactionPage() || st.fillStarted) return;         // на других страницах и после запуска «Автозаполнение» ведёт сам day_run.js
     const btn = await waitFor(findXday, 25000);
-    if (!btn) return pause("в окне расширения нет кнопки «▶ ВЕСЬ ДЕНЬ» (акт не выбран или транзакция не распознана)");
+    if (!btn) return pause("в окне расширения нет кнопки «▶ АВТОЗАПОЛНЕНИЕ» (акт не выбран или транзакция не распознана)");
     save(mhqStartedFill(st, now()));
     await sleep(600);
     autoFlag = true;
@@ -240,7 +246,7 @@ const mhQueue = (function () {
     setPanel(`<div class="line"><b>${esc(run.point_name)} · ${esc(mhqDate(run.day))} · ${esc(run.mode_title.toLowerCase())}</b></div>` +
       `<div class="line info">Транзакций в очереди: ${data.items.length}. «Оформить» скрипт не нажимает.</div>` +
       (noWeight.length ? `<div class="line warn">⚠ Живой вес не введён (${noWeight.length}): очередь остановится на добавлении сырья. Введите веса на странице /plan.</div>` : "") +
-      `<div class="row"><button id="qgo">▶ Начать очередь</button> <button id="qtry">Проба: одна транзакция</button></div><div class="row">${list}</div>`);
+      `<div class="row"><button id="qgo">${esc(mhqStartLabel(run))}</button> <button id="qtry">Проба: одна транзакция</button></div><div class="row">${list}</div>`);
     const go = limit => {
       const state = mhqNewState(run, data.items, {limit, rowsPerPage: data.rows_per_page}, now());
       save(state);

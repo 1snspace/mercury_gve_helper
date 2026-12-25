@@ -53,7 +53,26 @@ function mhqOnDone(st, now) {
   return next;
 }
 function mhqPause(st, reason, now) { return Object.assign({}, st, {t: now, paused: String(reason || "остановлено")}); }
-function mhqResume(st, now) { return Object.assign({}, st, {t: now, paused: ""}); }
+// Продолжение после паузы. На этапе заполнения заново запускаем «Автозаполнение»: раньше флаг fillStarted молча блокировал шаг,
+// и «Повторить шаг» ничего не делал. Счётчик нажатий «Создать транзакцию» тоже сбрасывается.
+function mhqResume(st, now) { return Object.assign({}, st, {t: now, paused: "", fillStarted: false, createTries: 0}); }
+
+// Подпись кнопки запуска очереди по виду запуска: «▶ Весь день: зарезка» или «▶ Весь день: заморозка»
+function mhqStartLabel(run) {
+  const mode = String((run && run.mode_title) || "").trim().toLowerCase();
+  return "▶ Весь день" + (mode ? ": " + mode : "");
+}
+
+// Страница транзакции по номеру
+function mhqTxUrl(pk) { return pk ? `/hs/operatorui?_action=showTransactionForm&transactionPk=${encodeURIComponent(pk)}&pageList=&all=true` : ""; }
+
+// Куда перейти после «Продолжить»: очередь на этапе заполнения, а открыта не страница текущей транзакции - вернуться к ней; "" - остаться
+function mhqRetryTarget(st, pageTxPk, onTxPage) {
+  const cur = mhqCurrent(st);
+  if (!st || st.stage !== "fill" || !cur || !cur.pk) return "";
+  if (onTxPage && String(pageTxPk) === String(cur.pk)) return "";
+  return mhqTxUrl(cur.pk);
+}
 
 function mhqProgressText(st) {
   const total = mhqTotal(st), cur = mhqCurrent(st);

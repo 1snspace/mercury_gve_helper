@@ -1,4 +1,4 @@
-// ===== Меркурий-помощник: «Весь день» — сырьё, затем карточки одной кнопкой =====
+// ===== Меркурий-помощник: «Автозаполнение» — сырьё, затем карточки одной кнопкой =====
 // Надстройка над кнопками template_cleanup.js: сама нажимает «Сырьё для заморозки» / «Добавить сырьё» и «Заполнить карточки»,
 // продолжает работу после каждого перехода между страницами. Транзакцию не оформляет: «Оформить» нажимает человек.
 // Подключается в manifest.json третьим файлом после content.js и template_cleanup.js.
@@ -35,36 +35,36 @@
       "background:#7a2a1d;color:#fff;border:2px solid #4a150c;border-radius:8px;box-shadow:0 2px 4px #0004;cursor:pointer}" +
       "#xday:hover{background:#9a3a28}#xday:active{transform:translateY(1px)}" +
       ".xrep{font-size:12px;line-height:1.35;margin:6px 0;padding:6px 8px;border:1px solid #7a2a1d;border-radius:6px;background:#fbf3f1}.xrep b{color:#7a2a1d}"}));
-    $("check").parentElement.insertAdjacentHTML("beforebegin", '<div class="row"><button id="xday" title="Сырьё, затем все карточки одной кнопкой">▶ ВЕСЬ ДЕНЬ</button></div>');
+    $("check").parentElement.insertAdjacentHTML("beforebegin", '<div class="row"><button id="xday" title="Автозаполнение текущей транзакции: сырьё и все карточки одной кнопкой">▶ АВТОЗАПОЛНЕНИЕ</button></div>');
 
     async function startFill(rawNote) {
       setDay("fill", rawNote);
       $("xfillall").click();
       const run = await waitFor(() => $("xrun"), 6000);
-      if (!run) { stop("⚠ «Весь день»: не получилось показать план карточек. Нажмите «Заполнить карточки» вручную."); return; }
+      if (!run) { stop("⚠ «Автозаполнение»: не получилось показать план карточек. Нажмите «Заполнить карточки» вручную."); return; }
       run.click();
     }
 
     async function rawStep() {
       setDay("raw");
-      say("«Весь день»: готовлю сырьё…");
+      say("«Автозаполнение»: готовлю сырьё…");
       $("xrawf").click();
       const out = await waitFor(() => $("xrfgo") || (/не заморозка|Всё сырьё уже добавлено|В акте нет значений|Акт не выбран/.test(txt()) ? box : null) || box.querySelector(".error"), 20000);
-      if (!out) { stop("⚠ «Весь день»: план сырья не получен."); return; }
+      if (!out) { stop("⚠ «Автозаполнение»: план сырья не получен."); return; }
       if (out.id === "xrfgo") { out.click(); return; }              // уходим на страницу добавления сырья, вернёмся сюда
       if (/Всё сырьё уже добавлено/.test(txt())) { await startFill("сырьё уже было в транзакции"); return; }
       if (/не заморозка/.test(txt())) { await liveStep(); return; }
-      stop("⚠ «Весь день» остановлен на сырье: " + mhEsc(txt()));
+      stop("⚠ «Автозаполнение» остановлен на сырье: " + mhEsc(txt()));
     }
 
     async function liveStep() {
       $("xraw").click();
       const out = await waitFor(() => $("xrawgo") || (/Уже в транзакции|нет числа голов|Не нашёл ссылку|Акт не выбран/.test(txt()) ? box : null) || box.querySelector(".error"), 20000);
-      if (!out) { stop("⚠ «Весь день»: план живых животных не получен."); return; }
+      if (!out) { stop("⚠ «Автозаполнение»: план живых животных не получен."); return; }
       const ok = box.querySelector(".xl.ok");
       if (ok && /Уже в транзакции/.test(ok.textContent)) { await startFill("сырьё уже было в транзакции: " + mhClean(ok.textContent)); return; }
       if (out.id === "xrawgo") { out.click(); return; }
-      stop("⚠ «Весь день» остановлен на живых животных: " + mhEsc(txt()));
+      stop("⚠ «Автозаполнение» остановлен на живых животных: " + mhEsc(txt()));
     }
 
     // ---- проверка акта и транзакции перед запуском ----
@@ -103,7 +103,7 @@
 
     $("xday").onclick = async () => {
       const auto = Q.takeAuto(tx());                                // true - кнопку нажал скрипт очереди, а не человек
-      say("«Весь день»: проверяю акт и транзакцию…");
+      say("«Автозаполнение»: проверяю акт и транзакцию…");
       const pf = await preflight();
       if (pf.errors.length) { say("✖ " + pf.errors.map(mhEsc).join("<br>✖ "), "error"); Q.onDayStop(pf.errors.join("; ")); return; }
       box.innerHTML = `<div class="xhead info">Проверка перед запуском: акт <b>${mhEsc(MH.actLabel)}</b></div>` +
@@ -121,7 +121,7 @@
     await sleep(1200);                                              // init() в template_cleanup.js успевает показать итог возврата
     if (d.stage === "raw") {
       const next = mhDayAfterRaw(txt(), box.style.display !== "none");
-      if (next.action === "fill") { say("«Весь день»: сырьё готово, перехожу к карточкам…", "ok"); await sleep(300); await startFill(next.note); }
+      if (next.action === "fill") { say("«Автозаполнение»: сырьё готово, перехожу к карточкам…", "ok"); await sleep(300); await startFill(next.note); }
       else stop(next.html);
       return;
     }
@@ -174,7 +174,7 @@
         }
         mhEndRun();
       } else {
-        beep("error"); Q.onDayStop("«Весь день» остановился с ошибкой: итог «Готово» не получен"); mhEndRun();      // очередь карточек остановилась с ошибкой: итог «Готово» не получен
+        beep("error"); Q.onDayStop("«Автозаполнение» остановился с ошибкой: итог «Готово» не получен"); mhEndRun();      // очередь карточек остановилась с ошибкой: итог «Готово» не получен
       }
     }
   }

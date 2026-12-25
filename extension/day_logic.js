@@ -1,4 +1,4 @@
-// ===== Меркурий-помощник: чистая логика «Весь день» =====
+// ===== Меркурий-помощник: чистая логика «Автозаполнение» =====
 // Только то, что можно проверить без страницы и без браузера: разбор строк транзакции, решения об отметках «Забиты»/«Заморожены»,
 // тексты предупреждений перед запуском, разбор итога очереди карточек. Тесты: tests_js/day_logic.test.js.
 // Подключается в manifest.json после error_watch.js и до day_run.js. Все имена начинаются с mhDay: общая область видимости.
@@ -47,14 +47,14 @@ function mhDayCards(text) {
   return String(text || "").replace(/^✔ Готово\.?\s*/, "").replace(/\s*Проверить транзакцию\s*$/, "");
 }
 
-function mhDayReportText(r) { return `Отчёт «Весь день» ${r.when}\nАкт: ${r.label}\nСырьё: ${r.raw || "не добавлялось"}\nКарточки: ${r.cards}`; }
+function mhDayReportText(r) { return `Отчёт «Автозаполнение» ${r.when}\nАкт: ${r.label}\nСырьё: ${r.raw || "не добавлялось"}\nКарточки: ${r.cards}`; }
 
 // Что делать после возврата со страницы добавления сырья
 function mhDayAfterRaw(text, boxVisible) {
   const t = String(text || "");
   if (/^✔ Сырьё/.test(t)) return {action: "fill", note: t.replace(/\s*Нажмите «Проверить шаблон»\.?/, "")};
-  if (boxVisible && t) return {action: "stop", html: "⚠ «Весь день» остановлен после сырья. Исправьте и нажмите «Весь день» ещё раз."};
-  return {action: "stop", html: "«Весь день» прерван: запись сырья не сохранена. Нажмите «Весь день» ещё раз."};
+  if (boxVisible && t) return {action: "stop", html: "⚠ «Автозаполнение» остановлен после сырья. Исправьте и нажмите «Автозаполнение» ещё раз."};
+  return {action: "stop", html: "«Автозаполнение» прерван: запись сырья не сохранена. Нажмите «Автозаполнение» ещё раз."};
 }
 
 // ---- сообщения проверки перед запуском: {warns, info} ----
@@ -90,7 +90,7 @@ function mhDayLiveMessages(rp) {
 
 // Текст окна подтверждения перед запуском
 function mhDayConfirmText(actLabel, pf) {
-  return "«Весь день» по акту «" + actLabel + "»:\n\n" + (pf.info.length ? mhDayList(pf.info) + "\n\n" : "") +
+  return "«Автозаполнение» по акту «" + actLabel + "»:\n\n" + (pf.info.length ? mhDayList(pf.info) + "\n\n" : "") +
     (pf.warns.length ? "Обратите внимание:\n" + mhDayList(pf.warns) + "\n\n" : "Замечаний нет.\n\n") +
     "Добавить сырьё и заполнить все карточки? Транзакцию скрипт не оформляет.";
 }
