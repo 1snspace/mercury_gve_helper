@@ -26,22 +26,36 @@ async function ensureOffscreen() {
     if (!/single offscreen|already exists/i.test(String(e))) throw e;
   }
 }
+// Свой звук из «Настройки → Оформление»: файл забирает сама фоновая страница (она заведомо достаёт до сервиса, как и в остальных запросах)
+// и отдаёт скрытой странице готовым (адрес data:), так что сеть для звука скрытой странице не нужна. -> {src} или {why}: почему играть нечего
+async function ownSound(kind) {
+  try {
+    const ap = await call("/api/appearance", {cache: "no-store"});
+    if (!ap || ap.error) return {why: "сервис не отдал настройки оформления" + (ap && ap.error ? " (" + ap.error + ")" : "")};
+    const own = ap.sounds && ap.sounds[kind];
+    if (!own) return {why: "свой звук не загружен в настройках"};
+    const r = await fetch(API + "/api/sound/" + kind + "?v=" + own.v, {cache: "no-store"});
+    if (!r.ok) return {why: "сервис ответил на запрос звука кодом " + r.status};
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const type = (r.headers.get("Content-Type") || "audio/mpeg").split(";")[0];
+    return {src: "data:" + type + ";base64," + btoa(bin)};
+  } catch (e) {
+    return {why: "не удалось получить звук: " + e};
+  }
+}
 async function playSound(kind) {
   // Включено ли звучание, решает кнопка «Звук» на странице сервиса (/admin); если сервис недоступен, звук включён
   try {
     const st = await call("/api/settings", {cache: "no-store", headers: {"X-Ext": "1"}});
     if (st && st.sound === false) return {ok: true, muted: true};
   } catch (e) {}
-  // Свой звук из «Настройки → Оформление»: сервис знает, загружен ли файл, расширение играет его по адресу сервиса
-  let url = "";
-  try {
-    const ap = await call("/api/appearance", {cache: "no-store"});
-    const own = ap && ap.sounds && ap.sounds[kind];
-    if (own) url = API + "/api/sound/" + kind + "?v=" + own.v;
-  } catch (e) {}
+  const own = await ownSound(kind);
+  if (own.why) console.warn(`[Меркурий-помощник] сигнал «${kind}»: ${own.why}. Играет встроенный сигнал.`);
   await ensureOffscreen();
-  chrome.runtime.sendMessage({target: "offscreen", kind, url}).catch(() => {});
-  return {ok: true};
+  chrome.runtime.sendMessage({target: "offscreen", kind, src: own.src || ""}).catch(() => {});
+  return {ok: true, own: !!own.src, why: own.why || ""};
 }
 
 // ---- сообщаем сервису версию расширения (для напоминаний на странице сервиса) ----
@@ -59,6 +73,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   hello();
   const routes = {
     sound: async () => playSound(msg.kind),
+    sound_note: async () => { console.warn(`[Меркурий-помощник] сигнал «${msg.kind}»: ${msg.why}. Играет встроенный сигнал.`); return {ok: true}; },
     raw_freeze_plan: async () => unwrap(await call("/api/raw_freeze_plan", post(msg.data))),
     raw_freeze_match: async () => unwrap(await call("/api/raw_freeze_match", post(msg.data))),
     raw_plan: async () => unwrap(await call("/api/raw_plan", post(msg.data))),

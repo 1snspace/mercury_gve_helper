@@ -244,8 +244,8 @@ def read(*parts):
 
 def test_extension_asks_the_service_for_the_custom_sound():
     bg, off = read("extension", "background.js"), read("extension", "offscreen.js")
-    assert '"/api/appearance"' in bg and '"/api/sound/" + kind + "?v=" + own.v' in bg and "target: \"offscreen\", kind, url" in bg
-    assert "play(m.kind, m.url)" in off and "async function play(kind, url)" in off
+    assert '"/api/appearance"' in bg and '"/api/sound/" + kind + "?v=" + own.v' in bg and 'target: "offscreen", kind, src: own.src || ""' in bg
+    assert "play(m.kind, m.src)" in off and "async function play(kind, src)" in off
     assert '"/api/sound/{kind}"' in read("app", "appearance.py") and "/api/appearance" in read("app", "appearance.py")
 
 

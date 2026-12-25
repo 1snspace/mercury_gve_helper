@@ -206,57 +206,71 @@ def set_live_weights(updates):
     return res
 
 
-def missing_weights(items, point, day):
-    """Владельцы, у которых парное ещё не оформлено, а живой вес не введён."""
-    return [it for it in items if it["point"] == point and it["day"] == day and it["part"] == "fresh" and not it["done"] and it["live_weight"] is None]
+def missing_weights(items, point, day, company=""):
+    """Владельцы, у которых парное ещё не оформлено, а живой вес не введён (company - только это хозяйство)."""
+    return [it for it in items if it["point"] == point and it["day"] == day and it["part"] == "fresh" and not it["done"] and it["live_weight"] is None
+            and (not company or it["company_code"] == company)]
 
 
 # ------------------------------------------------------------------ запуск очереди в Меркурии
-# Режимы: «зарезка» - только парное, «заморозка» - пищевая и непищевая часть. Очередь - все владельцы одного убойника за один день акта;
-# запрос хранится в таблице plan_run (одна строка), расширение забирает его на странице Меркурия и начинает по кнопке.
+# Режимы: «зарезка» - только парное, «заморозка» - пищевая и непищевая часть. Очередь - то, что выбрано в дереве страницы /plan:
+# убойник и день, а если выбрано хозяйство (ООО «Тазовские олени» или СПК «Тазовский») - только оно, то есть один акт целиком.
+# Запрос хранится в таблице plan_run (одна строка), расширение забирает его на странице Меркурия и начинает по кнопке.
 MODES = {"fresh": ("Зарезка", ("fresh",)), "frozen": ("Заморозка", ("food", "nonfood"))}
 RUN_SCHEMA = """CREATE TABLE IF NOT EXISTS plan_run(
-    id INTEGER PRIMARY KEY CHECK (id = 1), point TEXT NOT NULL, day TEXT NOT NULL, mode TEXT NOT NULL, created_at TEXT)"""
+    id INTEGER PRIMARY KEY CHECK (id = 1), point TEXT NOT NULL, day TEXT NOT NULL, mode TEXT NOT NULL, created_at TEXT,
+    company TEXT NOT NULL DEFAULT '')"""
 
 
 def _rconn():
     c = act_store._conn()
     c.execute(RUN_SCHEMA)
+    if "company" not in {r["name"] for r in c.execute("PRAGMA table_info(plan_run)").fetchall()}:      # таблица создана до выбора хозяйства
+        c.execute("ALTER TABLE plan_run ADD COLUMN company TEXT NOT NULL DEFAULT ''")
     c.commit()
     return c
 
 
-def run_items(point, day, mode, items=None):
-    """Неоформленные транзакции запуска в порядке очереди: у каждого владельца пищевая часть раньше непищевой."""
+def run_items(point, day, mode, items=None, company=""):
+    """Неоформленные транзакции запуска в порядке очереди: у каждого владельца пищевая часть раньше непищевой.
+    company - код хозяйства (ooo или spk): только оно; пусто - все хозяйства убойника за день."""
     parts = MODES[mode][1]
     items = plan(day) if items is None else items
-    return [it for it in items if it["point"] == point and it["day"] == day and it["part"] in parts and not it["done"]]
+    return [it for it in items if it["point"] == point and it["day"] == day and it["part"] in parts and not it["done"]
+            and (not company or it["company_code"] == company)]
 
 
-def mode_counts(items, point, day):
-    """{режим: сколько ещё не оформлено} по убойнику и дню (оба хозяйства вместе)."""
-    return {m: len(run_items(point, day, m, items)) for m in MODES}
+def mode_counts(items, point, day, company=""):
+    """{режим: сколько ещё не оформлено} по убойнику, дню и (если задано) хозяйству."""
+    return {m: len(run_items(point, day, m, items, company)) for m in MODES}
 
 
-def set_run(point, day, mode):
-    """Запомнить запрос на запуск. False, если нечего запускать (нет такого режима или все транзакции уже готовы)."""
-    if point not in POINT_ORDER or mode not in MODES or not run_items(point, day, mode):
+def set_run(point, day, mode, company=""):
+    """Запомнить запрос на запуск. False, если нечего запускать (нет такого режима или все транзакции уже готовы).
+    company - код хозяйства, выбранного в дереве: очередь берёт только его; неизвестный код значит «все хозяйства»."""
+    company = company if company in COMPANY_CODES else ""
+    if point not in POINT_ORDER or mode not in MODES or not run_items(point, day, mode, None, company):
         return False
     now = datetime.datetime.now().strftime("%d.%m.%Y %H:%M")
     with _rconn() as c:
-        c.execute("""INSERT INTO plan_run(id, point, day, mode, created_at) VALUES(1,?,?,?,?)
-                     ON CONFLICT(id) DO UPDATE SET point=excluded.point, day=excluded.day, mode=excluded.mode, created_at=excluded.created_at""",
-                  (point, day, mode, now))
+        c.execute("""INSERT INTO plan_run(id, point, day, mode, created_at, company) VALUES(1,?,?,?,?,?)
+                     ON CONFLICT(id) DO UPDATE SET point=excluded.point, day=excluded.day, mode=excluded.mode, created_at=excluded.created_at,
+                                                   company=excluded.company""",
+                  (point, day, mode, now, company))
     return True
 
 
 def get_run():
     with _rconn() as c:
-        r = c.execute("SELECT point, day, mode, created_at FROM plan_run WHERE id=1").fetchone()
+        r = c.execute("SELECT point, day, mode, created_at, company FROM plan_run WHERE id=1").fetchone()
     if not r:
         return None
-    return {"point": r["point"], "point_name": act_store.POINT_NAMES.get(r["point"], r["point"]), "day": r["day"], "mode": r["mode"],
-            "mode_title": MODES[r["mode"]][0], "created_at": r["created_at"]}
+    company = r["company"] if r["company"] in COMPANY_CODES else ""
+    point_name = act_store.POINT_NAMES.get(r["point"], r["point"])
+    company_title = dict(COMPANIES).get(company, "")
+    return {"point": r["point"], "point_name": point_name, "day": r["day"], "mode": r["mode"], "mode_title": MODES[r["mode"]][0],
+            "created_at": r["created_at"], "company": company, "company_title": company_title,
+            "scope_name": f"{point_name} · {company_title}" if company_title else point_name}
 
 
 def clear_run():
@@ -269,7 +283,7 @@ def queue_payload(items=None):
     run = get_run()
     if not run:
         return {"run": None, "items": [], "rows_per_page": TEMPLATE_ROWS_PER_PAGE}
-    its = run_items(run["point"], run["day"], run["mode"], items)
+    its = run_items(run["point"], run["day"], run["mode"], items, run["company"])
     run = dict(run, total=len(its))
     return {"run": run, "items": [{k: it[k] for k in ("n", "point", "point_name", "day", "owner", "label", "company", "part", "part_title",
                                                        "template", "act_id", "act_scope", "act_label", "heads", "live_weight")} for it in its],
@@ -591,14 +605,16 @@ def _templates_html(templates, sel):
 def _runbar_html(items, sel, run):
     pending = ""
     if run:
-        pending = (f"<p class='runpending'>⏳ Ждёт запуска в Меркурии: <b>{_e(run['point_name'])} · {_fdate(run['day'])} · {_e(run['mode_title'].lower())}</b> "
+        pending = (f"<p class='runpending'>⏳ Ждёт запуска в Меркурии: <b>{_e(run.get('scope_name') or run['point_name'])} · {_fdate(run['day'])} · {_e(run['mode_title'].lower())}</b> "
                    f"(осталось {_e(run.get('total', ''))}). Откройте в Меркурии список шаблонов: в окне расширения появится кнопка начала. "
                    "<form method='post' action='/plan/run/clear' style='display:inline'>"
                    f"<input type='hidden' name='day' value='{_e(sel['day'])}'><input type='hidden' name='vp' value='{_e(sel['point'])}'>"
                    f"<input type='hidden' name='vc' value='{_e(sel['company'])}'><button>Отменить</button></form></p>")
     if not sel["point"]:
         return pending + "<p><small>Чтобы запустить очередь, выберите в дереве убойника и день.</small></p>"
-    counts = mode_counts(items, sel["point"], sel["day"])
+    counts = mode_counts(items, sel["point"], sel["day"], sel["company"])
+    company_title = dict(COMPANIES).get(sel["company"], "")
+    scope = f"только {company_title}" if company_title else "все владельцы дня"
     buttons = ""
     for mode, (title, _) in MODES.items():
         n = counts[mode]
@@ -607,11 +623,11 @@ def _runbar_html(items, sel, run):
                     f"<input type='hidden' name='vp' value='{_e(sel['point'])}'><input type='hidden' name='vc' value='{_e(sel['company'])}'>"
                     f"<button{'' if n else ' disabled'}>▶ {title}: осталось {n}</button></form> ")
     return (pending + f"<p class='runbar'><b>Запуск в Меркурии</b> ({_e(act_store.POINT_NAMES.get(sel['point'], sel['point']))} · {_fdate(sel['day'])}, "
-            f"все владельцы дня): {buttons}</p>")
+            f"{scope}): {buttons}</p>")
 
 
 def _weights_html(items, sel, saved_weights):
-    """Таблица ввода живого веса: парное по убойнику и дню, оба хозяйства вместе (очередь берёт весь день)."""
+    """Таблица ввода живого веса: парное по убойнику и дню, оба хозяйства вместе (веса вводят сразу на день, очередь берёт выбранное хозяйство)."""
     if not sel["point"]:
         return ""
     rows = [it for it in items if it["point"] == sel["point"] and it["day"] == sel["day"] and it["part"] == "fresh"]
@@ -658,7 +674,8 @@ def page_html(items, tree, sel, style="", templates=None, saved=False, run=None,
     return (head + css + f"<h1>План дня {_fdate(sel['day'])}</h1><div class='pl'><nav><b>Хронология убоя</b>{_tree_html(tree, sel)}</nav><div>"
             f"<h3>{_e(where)}</h3>"
             f"<p>Готово <b>{cnt['done']}</b> из <b>{cnt['total']}</b>, осталось <b>{cnt['open']}</b> (весь день: {len(day_items)}). "
-            "Очередь идёт по порядку: Антипаюта, Гыда, Тазовский; у каждого владельца сначала парное, затем пищевая и непищевая заморозка. "
+            "Кнопки запуска берут то, что выбрано в дереве: убойник и день, а если выбрано хозяйство (например, СПК «Тазовский») - только его акт целиком. "
+            "Внутри очереди у каждого владельца сначала парное, затем пищевая и непищевая заморозка. "
             "Отметка «готово» ставится сама после «Автозаполнение» (если без пропусков и ошибок) или вручную кнопкой.</p>"
             f"{_runbar_html(items, sel, run)}{_weights_html(items, sel, saved_weights)}"
             f"<table><tr><th>№</th><th>Убойник</th><th>Хозяйство</th><th>Владелец</th><th>Транзакция</th><th>Шаблон Меркурия</th><th>По акту</th><th>Состояние</th><th></th></tr>{rows}</table>"

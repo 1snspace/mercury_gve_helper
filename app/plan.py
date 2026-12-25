@@ -54,10 +54,11 @@ async def plan_weights_save(request: Request):
 
 @router.post("/plan/run")
 def plan_run(point: str = Form(""), day: str = Form(""), mode: str = Form(""), vp: str = Form(""), vc: str = Form("")):
-    """Запрос на запуск очереди в Меркурии: убойник, день, режим (зарезка или заморозка)."""
+    """Запрос на запуск очереди в Меркурии: убойник, день, режим (зарезка или заморозка) и хозяйство, выбранное в дереве (vc):
+    выбрано хозяйство - очередь только из его транзакций, не выбрано - все хозяйства убойника за день."""
     day = _clean_day(day) or ""
     if day:
-        day_plan.set_run(point, day, mode)
+        day_plan.set_run(point, day, mode, vc if vc in day_plan.COMPANY_CODES else "")
     return RedirectResponse(_back(vp, day, vc), status_code=303)
 
 

@@ -1,48 +1,43 @@
-// Тесты offscreen.js: свой звук с адреса сервиса, иначе встроенный. Запуск: node --test tests_js/
+// Тесты offscreen.js: свой звук приходит от фоновой страницы готовым (data:), иначе встроенный; причина перехода уходит в журнал. Запуск: node --test tests_js/
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
 global.setTimeout = () => 0;            // таймер остановки звука не задерживает тесты
-const played = [], fetched = [];
-let fetchImpl = async () => ({ok: false});
-global.fetch = (url, opts) => { fetched.push(url); return fetchImpl(url, opts); };
+const played = [], notes = [], fetched = [];
+global.fetch = url => { fetched.push(url); return Promise.reject(new Error("сеть скрытой странице не нужна")); };
+global.chrome = {runtime: {sendMessage: m => { notes.push(m); return Promise.resolve(); }}};
 global.Audio = class { constructor(src) { this.src = src; this.volume = 1; } play() { played.push(this.src); return Promise.resolve(); } pause() {} addEventListener() {} };
-global.URL.createObjectURL = blob => "blob:" + (blob.tag || "builtin");
+global.URL.createObjectURL = () => "blob:builtin";
 const off = require(path.join(__dirname, "..", "extension", "offscreen.js"));
-const reset = impl => { played.length = 0; fetched.length = 0; fetchImpl = impl; };
-const blobOf = tag => ({tag, size: 1});
+const reset = () => { played.length = 0; notes.length = 0; fetched.length = 0; };
 
-test("звук с адреса сервиса играет без обращения к файлам расширения", async () => {
-  reset(async url => ({ok: true, blob: async () => blobOf("server")}));
-  await off.play("done", "http://localhost:8000/api/sound/done?v=5");
-  assert.deepEqual(fetched, ["http://localhost:8000/api/sound/done?v=5"]);
-  assert.deepEqual(played, ["blob:server"]);
-});
-
-test("сервис не отвечает или файла нет: играет встроенный сигнал", async () => {
-  for (const impl of [async () => { throw new Error("нет связи"); }, async () => ({ok: false})]) {
-    reset(impl);
-    await off.play("error", "http://localhost:8000/api/sound/error?v=1");
-    assert.equal(played.length, 1);
-    assert.equal(played[0], "blob:builtin");
-  }
-});
-
-test("адреса нет: играет встроенный сигнал, файлы расширения не ищутся", async () => {
-  reset(async () => ({ok: true, blob: async () => blobOf("own")}));
-  await off.play("done", "");
+test("свой звук играет из готового адреса data: без обращения к сети", async () => {
+  reset();
+  await off.play("done", "data:audio/mpeg;base64,AAAA");
+  assert.deepEqual(played, ["data:audio/mpeg;base64,AAAA"]);
   assert.deepEqual(fetched, []);
+  assert.deepEqual(notes, []);
+});
+
+test("звука нет: играет встроенный сигнал, файлы расширения и сеть не трогаются", async () => {
+  reset();
+  await off.play("error", "");
   assert.deepEqual(played, ["blob:builtin"]);
+  assert.deepEqual(fetched, []);
   assert.equal(off.loadCustom, undefined);
 });
 
-test("звук с сервиса не воспроизводится: играет встроенный, а не молчит", async () => {
-  reset(async () => ({ok: true, blob: async () => blobOf("broken")}));
+test("свой звук не воспроизводится: играет встроенный, а причина уходит в журнал", async () => {
+  reset();
   const orig = global.Audio;
-  global.Audio = class extends orig { play() { if (this.src === "blob:broken") return Promise.reject(new Error("формат")); return super.play(); } };
+  global.Audio = class extends orig { play() { if (this.src.startsWith("data:")) return Promise.reject(new Error("формат")); return super.play(); } };
   try {
-    await off.play("done", "http://localhost:8000/api/sound/done?v=2");
+    await off.play("done", "data:audio/mp4;base64,BBBB");
   } finally { global.Audio = orig; }
   assert.deepEqual(played, ["blob:builtin"]);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].type, "sound_note");
+  assert.equal(notes[0].kind, "done");
+  assert.match(notes[0].why, /формат/);
 });

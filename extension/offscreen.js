@@ -28,27 +28,30 @@ const SOUNDS = {
   done: [{f: 523.25, d: 0.12}, {f: 659.25, d: 0.12}, {f: 783.99, d: 0.12}, {f: 1046.5, d: 0.35}],
   error: [{f: 220, d: 0.28, sq: true, gap: 0.12}, {f: 220, d: 0.28, sq: true, gap: 0.12}, {f: 165, d: 0.5, sq: true}]
 };
-function playBlob(blob, stopAfterMs) {
-  const a = new Audio(URL.createObjectURL(blob));
+function playUrl(src, stopAfterMs) {
+  const a = new Audio(src);
   a.volume = 0.8;
-  const t = setTimeout(() => a.pause(), stopAfterMs || 8000);
+  const t = setTimeout(() => a.pause(), stopAfterMs || 10000);
   a.addEventListener("ended", () => clearTimeout(t));
   return a.play();
 }
-async function play(kind, url) {
-  // Свой звук берётся только с сервиса (загружен в «Настройки → Оформление»); нет файла или сервис недоступен - встроенный сигнал
-  if (url) {
-    try {
-      const r = await fetch(url, {cache: "no-store"});
-      if (r && r.ok) { await playBlob(await r.blob()); return; }
-    } catch (e) {}
+function playBlob(blob, stopAfterMs) { return playUrl(URL.createObjectURL(blob), stopAfterMs); }
+// Причину перехода на встроенный сигнал записываем в журнал фоновой страницы (chrome://extensions -> «service worker» -> Console)
+function note(kind, why) {
+  try { chrome.runtime.sendMessage({type: "sound_note", kind, why}).catch(() => {}); } catch (e) {}
+}
+async function play(kind, src) {
+  // Свой звук (загружен в «Настройки → Оформление») приходит от фоновой страницы готовым, адресом data:; нет его или он не играется - встроенный сигнал
+  if (src) {
+    try { await playUrl(src); return; }
+    catch (e) { note(kind, "свой звук не воспроизводится: " + (e && e.message ? e.message : e)); }
   }
   playBlob(wav(SOUNDS[kind]), 4000).catch(() => {});
 }
 if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
   chrome.runtime.onMessage.addListener(m => {
     if (!m || m.target !== "offscreen" || !SOUNDS[m.kind]) return;
-    play(m.kind, m.url);
+    play(m.kind, m.src);
   });
 }
 if (typeof module !== "undefined") module.exports = {wav, SOUNDS, play};

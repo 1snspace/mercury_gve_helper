@@ -1,8 +1,8 @@
 {
   "accent": "#be185d",
-  "theme": "light",
+  "theme": "dark",
   "buttons": "soft",
-  "background": "mist",
+  "background": "tundra",
   "sound_names": {
     "done": "done (1).mp3",
     "error": "error (1).mp3"
