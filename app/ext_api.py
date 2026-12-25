@@ -10,6 +10,7 @@ from .template_rules import check_template
 from .template_extras import find_extras
 from .autofill import build_expected, notice_issues
 from . import act_store
+from .acts_page import router as acts_router
 from .admin import router as admin_router
 from .diagnostics import router as diag_router
 from .home import router as home_router
@@ -19,8 +20,15 @@ from .raw_plan import raw_plan
 from .raw_freeze import raw_freeze_plan, raw_freeze_match
 from .reminders import router as reminders_router
 from .settings import router as settings_router
+from .backup import router as backup_router
+from .chrome import process as chrome_process
 
 app = FastAPI(title="Меркурий-помощник")
+
+
+@app.middleware("http")
+async def _chrome(request, call_next):
+    return await chrome_process(request, await call_next(request))
 
 @app.post("/api/raw_freeze_plan")
 def api_raw_freeze_plan(data: dict):
@@ -55,6 +63,7 @@ STYLE = ("<style>body{font:15px Arial;margin:24px;max-width:1000px}table{border-
          "td,th{border:1px solid #bbb;padding:4px 8px}th{background:#f1e6e2}.n{color:#b26a00}"
          ".err{color:#c62828}button{cursor:pointer}fieldset{margin:12px 0;max-width:640px}</style>")
 
+app.include_router(acts_router)
 app.include_router(diag_router)
 app.include_router(admin_router)
 app.include_router(home_router)
@@ -62,6 +71,7 @@ app.include_router(science_router)
 app.include_router(plan_router)
 app.include_router(reminders_router)
 app.include_router(settings_router)
+app.include_router(backup_router)
 
 
 def _save_upload(file, act_date, point):
