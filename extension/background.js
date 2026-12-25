@@ -32,8 +32,15 @@ async function playSound(kind) {
     const st = await call("/api/settings", {cache: "no-store", headers: {"X-Ext": "1"}});
     if (st && st.sound === false) return {ok: true, muted: true};
   } catch (e) {}
+  // Свой звук из «Настройки → Оформление»: сервис знает, загружен ли файл, расширение играет его по адресу сервиса
+  let url = "";
+  try {
+    const ap = await call("/api/appearance", {cache: "no-store"});
+    const own = ap && ap.sounds && ap.sounds[kind];
+    if (own) url = API + "/api/sound/" + kind + "?v=" + own.v;
+  } catch (e) {}
   await ensureOffscreen();
-  chrome.runtime.sendMessage({target: "offscreen", kind}).catch(() => {});
+  chrome.runtime.sendMessage({target: "offscreen", kind, url}).catch(() => {});
   return {ok: true};
 }
 

@@ -1,0 +1,10 @@
+{
+  "accent": "#be185d",
+  "theme": "light",
+  "buttons": "soft",
+  "background": "mist",
+  "sound_names": {
+    "done": "done (1).mp3",
+    "error": "error (1).mp3"
+  }
+}

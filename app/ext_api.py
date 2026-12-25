@@ -21,6 +21,7 @@ from .raw_freeze import raw_freeze_plan, raw_freeze_match
 from .reminders import router as reminders_router
 from .settings import router as settings_router
 from .backup import router as backup_router
+from .appearance import router as appearance_router
 from .chrome import process as chrome_process
 
 app = FastAPI(title="Меркурий-помощник")
@@ -72,6 +73,7 @@ app.include_router(plan_router)
 app.include_router(reminders_router)
 app.include_router(settings_router)
 app.include_router(backup_router)
+app.include_router(appearance_router)
 
 
 def _save_upload(file, act_date, point):

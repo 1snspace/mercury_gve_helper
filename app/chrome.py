@@ -5,9 +5,12 @@
     в «Правилах» появляется карточка «База актов» с выгрузкой;
   * на остальных HTML-страницах (/plan, /acts, /apk, ...): шестерёнка в правом верхнем углу со ссылкой на /admin#settings.
 Если на странице не нашлись нужные места, она отдаётся как есть (и с шестерёнкой в углу), поэтому правка /admin не сломает вкладки.
+Ко всем страницам добавляется ссылка на /theme.css (appearance.py): тема, акцентный цвет, стиль кнопок и фон.
 """
 from fastapi import Request
 from fastapi.responses import Response
+
+from .appearance import LOOK_SCRIPT, THEME_LINK
 
 GEAR_ID = "mh-gear"
 GEAR_STYLE = ("<style>#mh-gear{position:fixed;top:8px;right:12px;z-index:9999;width:34px;height:34px;display:flex;align-items:center;"
@@ -18,7 +21,17 @@ GEAR_LINK = GEAR_STYLE + '<a id="mh-gear" href="/admin#settings" title="Наст
 HEADER_GEAR = '<button id="gearBtn" title="Настройки" onclick="openSettings()">⚙</button>'
 ADMIN_STYLE = r"""<style>
  nav button[data-tab="rules"]{display:none}
- #gearBtn{margin-left:10px;width:36px;height:36px;border:1px solid #d4d4d8;border-radius:50%;background:#fff;color:#52525b;font-size:20px;line-height:1;cursor:pointer;padding:0}
+ /* Верхняя область закреплена; размеры шрифта, кнопок и промежутков заданы в em от ширины окна: при сужении окна или смене масштаба
+    все кнопки уменьшаются вместе и остаются в одной строке, ничего не переносится (в том числе при смене подписи кнопки «Звук») */
+ header{position:sticky;top:0;z-index:100;flex-wrap:nowrap!important;white-space:nowrap;font-size:clamp(9px,1vw,14px);
+  gap:1.4em!important;padding:.9em 1.6em!important}
+ header h1{font-size:1.3em!important;flex:none}
+ header nav{display:flex;flex:0 1 auto;gap:.2em;min-width:0}
+ header button{font-size:1em!important;padding:.55em .9em!important;white-space:nowrap;flex:none;border-radius:.6em}
+ header .svc{display:flex;flex:none;gap:.4em;margin-left:auto!important}header .svc button{margin-left:0!important}
+ #sndBtn{min-width:10.5em;text-align:center}
+ #gearBtn{margin-left:0!important;width:2.6em;height:2.6em;padding:0!important;border-radius:50%!important;font-size:1.4em!important;display:flex;align-items:center;justify-content:center}
+ #gearBtn{border:1px solid #d4d4d8;background:#fff;color:#52525b;line-height:1;cursor:pointer}
  #gearBtn:hover,#gearBtn.on{background:#eef2ff;color:#4338ca;border-color:#c7d2fe}
  .setbar h2{margin:0 0 10px;font-size:20px}
  .setbar .subtabs{margin-bottom:14px}
@@ -32,7 +45,8 @@ ADMIN_SCRIPT = r"""<script>
  const bar=document.createElement('div');bar.className='setbar';
  bar.innerHTML='<h2>Настройки</h2><div class="subtabs"><button class="on" data-sub="rules">Правила</button><button data-sub="look">Оформление</button></div>';
  const look=document.createElement('div');look.id='lookPane';look.className='hidden';
- look.innerHTML='<div class="card"><b>Оформление</b><br><small>Здесь появятся темы, фоны, стили кнопок и звуки сигналов.</small></div>';
+ look.innerHTML='<div class="card"><small>Загружаю…</small></div>';
+ if(window.mhLookInit)mhLookInit(look);
  const data=document.createElement('div');data.className='card';data.id='dataCard';
  data.innerHTML='<b>База актов</b><br><small>Резервная копия базы с загруженными актами (файл data/mercury.db). Файл можно положить обратно в папку data при переносе на другой компьютер. «Акты (JSON)» — те же акты в читаемом виде.</small>'
   +'<p><a href="/admin/api/export/db"><button class="sec">Скачать базу (SQLite)</button></a> <a href="/admin/api/export/acts.json"><button class="sec">Скачать акты (JSON)</button></a></p>';
@@ -59,19 +73,35 @@ def decorate_admin(page):
         return None
     page = page.replace(A_HEADER_END, HEADER_GEAR + A_HEADER_END, 1)
     i = page.rindex("</body>")
-    return page[:i] + ADMIN_STYLE + ADMIN_SCRIPT + page[i:]
+    return page[:i] + ADMIN_STYLE + LOOK_SCRIPT + ADMIN_SCRIPT + page[i:]
+
+
+def with_theme(page, kind="page"):
+    """Метка вида страницы и ссылка на /theme.css (оформление из «Настройки → Оформление»): в начало страницы, после <head> или doctype.
+    Метка html[data-mh] нужна, чтобы кнопки страниц без своих классов (/apk, /plan ...) оформлялись как главные, а вкладки /admin не трогались."""
+    if 'id="mh-theme"' in page:
+        return page
+    low = page.lower()
+    i = low.find("<head>")
+    if i >= 0:
+        i += len("<head>")
+    elif low.lstrip().startswith("<!doctype"):
+        i = low.find(">") + 1
+    else:
+        i = 0
+    return page[:i] + f"<script>document.documentElement.setAttribute('data-mh','{kind}')</script>" + THEME_LINK + page[i:]
 
 
 def decorate(path, page):
-    """HTML страницы с обвязкой."""
+    """HTML страницы с обвязкой и оформлением."""
     if f'id="{GEAR_ID}"' in page or 'id="gearBtn"' in page:
-        return page
+        return with_theme(page)
     if path == "/admin":
         done = decorate_admin(page)
         if done is not None:
-            return done
+            return with_theme(done, "admin")
     i = page.lower().rfind("</body>")
-    return page + GEAR_LINK if i < 0 else page[:i] + GEAR_LINK + page[i:]
+    return with_theme(page + GEAR_LINK if i < 0 else page[:i] + GEAR_LINK + page[i:])
 
 
 async def process(request: Request, response):
