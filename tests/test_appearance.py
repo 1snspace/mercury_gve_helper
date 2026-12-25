@@ -225,7 +225,7 @@ def test_admin_header_is_sticky_and_never_wraps():
     out = chrome.decorate("/admin", admin)
     assert "header{position:sticky;top:0" in out and "flex-wrap:nowrap!important" in out and "white-space:nowrap" in out
     assert "font-size:clamp(9px,1vw,14px)" in out                              # размеры от ширины окна: кнопки уменьшаются вместе
-    assert "#sndBtn{min-width:10.5em" in out                                   # подпись «Звук включён/выключен» не двигает соседей
+    assert "#sndBtn{min-width:11.8em" in out                                   # подпись «Звук включён/выключен» не двигает соседей
 
 
 def test_admin_page_has_the_appearance_form_before_the_settings_script():

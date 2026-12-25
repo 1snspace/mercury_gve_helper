@@ -11,6 +11,7 @@ from fastapi import Request
 from fastapi.responses import Response
 
 from .appearance import LOOK_SCRIPT, THEME_LINK
+from .rules_ui import RULES_SCRIPT
 
 GEAR_ID = "mh-gear"
 GEAR_STYLE = ("<style>#mh-gear{position:fixed;top:8px;right:12px;z-index:9999;width:34px;height:34px;display:flex;align-items:center;"
@@ -29,8 +30,8 @@ ADMIN_STYLE = r"""<style>
  header nav{display:flex;flex:0 1 auto;gap:.2em;min-width:0}
  header button{font-size:1em!important;padding:.55em .9em!important;white-space:nowrap;flex:none;border-radius:.6em}
  header .svc{display:flex;flex:none;gap:.4em;margin-left:auto!important}header .svc button{margin-left:0!important}
- #sndBtn{min-width:10.5em;text-align:center}
- #gearBtn{margin-left:0!important;width:2.6em;height:2.6em;padding:0!important;border-radius:50%!important;font-size:1.4em!important;display:flex;align-items:center;justify-content:center}
+ #sndBtn{min-width:11.8em;text-align:center}
+ #gearBtn{margin-left:0!important;width:2em;height:2em;padding:0!important;border-radius:50%!important;font-size:1.35em!important;display:flex;align-items:center;justify-content:center}
  #gearBtn{border:1px solid #d4d4d8;background:#fff;color:#52525b;line-height:1;cursor:pointer}
  #gearBtn:hover,#gearBtn.on{background:#eef2ff;color:#4338ca;border-color:#c7d2fe}
  .setbar h2{margin:0 0 10px;font-size:20px}
@@ -72,8 +73,9 @@ def decorate_admin(page):
     if A_NAV not in page or A_SECTION not in page or A_HEADER_END not in page or "</body>" not in page:
         return None
     page = page.replace(A_HEADER_END, HEADER_GEAR + A_HEADER_END, 1)
+    page = page.replace("Код клейма Гыда (пока не задан)", "Код клейма Гыда")              # код уже задан в rules.json
     i = page.rindex("</body>")
-    return page[:i] + ADMIN_STYLE + LOOK_SCRIPT + ADMIN_SCRIPT + page[i:]
+    return page[:i] + ADMIN_STYLE + LOOK_SCRIPT + ADMIN_SCRIPT + RULES_SCRIPT + page[i:]
 
 
 def with_theme(page, kind="page"):
