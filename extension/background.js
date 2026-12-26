@@ -8,6 +8,8 @@ async function call(path, opts) {
   catch (e) { return {error: "Ответ сервиса не разобран (код " + r.status + "): " + text.slice(0, 200)}; }
 }
 const post = body => ({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+// Запросы автозаполнения из описи (ГВЭ): сервис принимает POST только с заголовком X-Helper
+const postHelper = body => ({method: "POST", headers: {"Content-Type": "application/json", "X-Helper": "1"}, body: JSON.stringify(body)});
 const unwrap = r => (r && r.ok && r.data) ? r.data : r;
 
 // ---- звуковой сигнал: звук играет скрытая страница offscreen.html (работает и без нажатия кнопки на странице) ----
@@ -84,7 +86,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     mark_act: async () => unwrap(await call("/admin/api/mark-act", post(msg.data))),
     plan_done: async () => unwrap(await call("/api/plan_done", post(msg.data))),
     plan_queue: async () => unwrap(await call("/api/plan_queue")),
-    acts: async () => unwrap(await call("/api/acts"))
+    acts: async () => unwrap(await call("/api/acts")),
+    gve_groups: async () => unwrap(await call("/api/gve/groups")),
+    gve_animals: async () => unwrap(await call("/api/gve/animals/" + encodeURIComponent(msg.inv) + "/" + encodeURIComponent(msg.index))),
+    gve_calc: async () => unwrap(await call("/api/gve/calculate-weights", postHelper(msg.data))),
+    gve_status: async () => unwrap(await call("/api/gve/status", postHelper(msg.data)))
   };
   if (routes[msg.type]) {
     routes[msg.type]().then(sendResponse).catch(e => sendResponse({error: "Сервис недоступен: " + e}));
