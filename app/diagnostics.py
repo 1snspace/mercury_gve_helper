@@ -25,8 +25,7 @@ OK, WARN, FAIL = "ok", "warn", "fail"
 
 RULES_KEYS = ["tolerance_kg", "freeze_percent", "freeze_delay_days", "shelf_life", "purpose_by_kind",
               "purpose_carcass", "packaging", "sack_kg", "labels", "stamp_codes", "notice"]
-REQUIRED_ROUTES = ["/api/ping", "/api/acts", "/api/check_card", "/api/check_template", "/api/template_extras",
-                   "/api/expected", "/api/raw_plan", "/api/raw_freeze_plan", "/api/raw_freeze_match",
+REQUIRED_ROUTES = ["/api/ping", "/api/acts", "/api/gve/groups", "/api/gve/calculate-weights", "/api/gve/status",
                    "/admin/api/mark-act", "/admin/api/days", "/admin/api/rules"]
 
 
@@ -153,12 +152,12 @@ def _extension():
         return [_r("Расширение", FAIL, f"версия {ver}; нет файлов: " + ", ".join(missing),
                    "Скопируйте папку extension из репозитория целиком")]
     bg = os.path.join(ext, "background.js")
-    has_mark = os.path.exists(bg) and "mark_act" in open(bg, encoding="utf-8").read()
+    has_mark = os.path.exists(bg) and "gve_groups" in open(bg, encoding="utf-8").read()
     return [_r("Расширение (файлы на диске)", OK if has_mark else WARN,
-               f"версия {ver}, все файлы на месте" + ("" if has_mark else "; в background.js нет маршрута mark_act"),
+               f"версия {ver}, все файлы на месте" + ("" if has_mark else "; в background.js нет маршрутов автозаполнения (gve_groups)"),
                "После изменений откройте chrome://extensions → «Обновить» и перезагрузите страницу Меркурия. "
                "Версия в списке расширений должна совпасть с этой." if has_mark else
-               "Автоотметка «забиты/заморожены» не заработает: обновите background.js")]
+               "Автозаполнение описей не заработает: обновите background.js")]
 
 
 def _all_paths(app):
