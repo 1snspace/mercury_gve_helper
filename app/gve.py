@@ -15,7 +15,7 @@ import threading
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import act_store, gve_days
+from . import act_store, gve_days, gve_rules
 from .inventories_page import router as inventories_router
 from .inventory_upload import INVENTORY_PATCH, router as inventory_upload_router
 
@@ -108,8 +108,13 @@ def strip_home(text):
 
 
 def gve_admin(page):
-    """Страница /admin для режима ГВЭ: другое название, без лишних разделов правил, с загрузкой описей на вкладках убойников."""
-    new = "function sec(id,title,tg,body){if(" + json.dumps(list(HIDE_SECTIONS)) + ".includes(id))return '';return "
+    """Страница /admin для режима ГВЭ: другое название, без лишних разделов правил, с разделами «ВСЭ» и «Автозаполнение» после «Предназначений»
+    и с загрузкой описей на вкладках убойников."""
+    hide = json.dumps(list(HIDE_SECTIONS))
+    new = (gve_rules.extra_js()
+           + "function sec(id,title,tg,body){if(" + hide + ".includes(id))return '';"
+           + "var h=gveSec0(id,title,tg,body);return id==='purp'?h+gveExtra():h}"
+           + "function gveSec0(id,title,tg,body){return ")
     page = page.replace(SEC_OLD, new, 1).replace("Меркурий-помощник", "ГВЭ-помощник")
     i = page.lower().rfind("</body>")
     if i >= 0 and INVENTORY_PATCH not in page:         # карточка «Загрузить опись» на вкладках убойников
