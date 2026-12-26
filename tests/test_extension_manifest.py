@@ -28,7 +28,7 @@ def test_every_file_in_manifest_exists():
 
 
 def test_page_scripts_are_only_the_gve_ones_in_the_right_order():
-    assert _page_scripts() == ["content.js", "error_watch.js", "gve_fill.js"]
+    assert _page_scripts() == ["content.js", "error_watch.js", "gve_fill.js", "gve_vse.js"]
 
 
 def test_mhbeep_is_declared_and_uses_the_sound_route():
@@ -40,9 +40,24 @@ def test_background_keeps_sound_and_gve_routes_only():
     bg = _read("background.js")
     for route in ("sound:", "sound_note:", "gve_groups:", "gve_animals:", "gve_calc:", "gve_status:"):
         assert route in bg
-    for gone in ("raw_plan", "raw_freeze", "check_template", "template_extras", "mark_act", "plan_done", "plan_queue", "check:", "expected:", "acts:"):
+    for gone in ("raw_plan", "raw_freeze", "check_template", "template_extras", "mark_act", "plan_done", "plan_queue", "check:", "expected:"):
         assert gone not in bg, gone
+    assert not re.search(r"\bacts:", bg), "старый маршрут acts ХС"
     assert "async function playSound" in bg and "ensureOffscreen" in bg
+
+
+def test_background_has_vse_routes_and_post_uses_helper_header():
+    bg = _read("background.js")
+    for route in ("gve_vse_acts:", "gve_vse_queue:", "gve_vse_match:"):
+        assert route in bg
+    assert 'postHelper(msg.data)))\n  };' in bg and "/api/gve/vse/match\", postHelper" in bg
+
+
+def test_vse_panel_never_moves_to_the_next_position_by_itself():
+    src = _read("gve_vse.js")
+    for ask_type in ("gve_vse_acts", "gve_vse_queue", "gve_vse_match"):
+        assert f'ask("{ask_type}"' in src
+    assert ".click()" not in src and "submit" not in src
 
 
 def test_the_icon_click_opens_the_start_page():
