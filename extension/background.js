@@ -82,7 +82,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     gve_groups: async () => unwrap(await call("/api/gve/groups")),
     gve_animals: async () => unwrap(await call("/api/gve/animals/" + encodeURIComponent(msg.inv) + "/" + encodeURIComponent(msg.index))),
     gve_calc: async () => unwrap(await call("/api/gve/calculate-weights", postHelper(msg.data))),
-    gve_status: async () => unwrap(await call("/api/gve/status", postHelper(msg.data)))
+    gve_status: async () => unwrap(await call("/api/gve/status", postHelper(msg.data))),
+    gve_vse_acts: async () => unwrap(await call("/api/gve/vse/acts")),
+    gve_vse_queue: async () => unwrap(await call("/api/gve/vse/queue/" + encodeURIComponent(msg.id) + "?scope=" + encodeURIComponent(msg.scope || ""))),
+    gve_vse_match: async () => unwrap(await call("/api/gve/vse/match", postHelper(msg.data)))
   };
   if (routes[msg.type]) {
     routes[msg.type]().then(sendResponse).catch(e => sendResponse({error: "Сервис недоступен: " + e}));
