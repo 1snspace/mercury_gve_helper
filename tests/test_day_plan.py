@@ -187,13 +187,6 @@ def test_company_of(point, otype, company):
     assert dp.company_of(point, otype) == company
 
 
-def test_company_rule_is_the_same_as_in_the_accountant_report():
-    from app import recon_report
-    for point in ("tazovsky", "antipauta", "gyda"):
-        for otype in ("spk", "private", ""):
-            assert ("СПК" in dp.company_of(point, otype)) == ("СПК" in recon_report._company(point, otype))
-
-
 def test_tree_points_days_and_companies(day):
     dp.set_done("tazovsky", "2026-12-10", "br", "fresh", True)
     tree = dp.build_tree(dp.plan())

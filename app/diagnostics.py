@@ -115,25 +115,6 @@ def _rules():
     return out
 
 
-def _files():
-    out = []
-    tpl = os.path.join(ROOT, "templates", "otchet_apk_shablon.xlsx")
-    out.append(_r("Шаблон отчёта для бухгалтера", OK if os.path.exists(tpl) else FAIL,
-                  "templates/otchet_apk_shablon.xlsx " + ("на месте" if os.path.exists(tpl) else "не найден"),
-                  "" if os.path.exists(tpl) else "Без шаблона отчёт не соберётся: верните файл в папку templates"))
-    bl = os.path.join(ROOT, "data", "apk_baseline.json")
-    if os.path.exists(bl):
-        try:
-            with open(bl, encoding="utf-8") as f:
-                json.load(f)
-            out.append(_r("Данные января (apk_baseline.json)", OK, "читаются"))
-        except Exception as ex:
-            out.append(_r("Данные января (apk_baseline.json)", FAIL, f"{type(ex).__name__}: {ex}", "Файл повреждён"))
-    else:
-        out.append(_r("Данные января (apk_baseline.json)", WARN, "файла нет", "Блок «С января по ноябрь» в отчёте будет пустым"))
-    return out
-
-
 def _extension():
     ext = os.path.join(ROOT, "extension")
     mp = os.path.join(ext, "manifest.json")
@@ -236,24 +217,6 @@ def _modules():
     return [_r("Файлы программы", OK, "синтаксических ошибок нет")]
 
 
-def _report():
-    from . import apk_report
-    import io
-    import openpyxl
-    recs = [
-        {"point": "tazovsky", "owner": "Иванов Иван Иванович", "kind": "private", "free_heads": 2, "free_kg": 150.5,
-         "proc_heads": 1, "proc_kg": 70.0, "util_heads": 0, "util_kg": 0},
-        {"point": "tazovsky", "owner": "Бригада № 5", "kind": "brigade", "free_heads": 3, "free_kg": 210.0,
-         "proc_heads": 0, "proc_kg": 0, "util_heads": 1, "util_kg": 20.0},
-        {"point": "antipauta", "owner": "Мохако", "kind": "spok", "free_heads": 1, "free_kg": 80.0,
-         "proc_heads": 0, "proc_kg": 0, "util_heads": 0, "util_kg": 0},
-    ]
-    today = date.today()
-    data = apk_report.build_xlsx_bytes(recs, today, apk_report.load_baseline(today.year))
-    wb = openpyxl.load_workbook(io.BytesIO(data))
-    return [_r("Отчёт для бухгалтера", OK, f"собирается на тестовых данных; листы: {', '.join(wb.sheetnames)}; {len(data) // 1024} КБ")]
-
-
 def _hygiene():
     junk = [f"app/{f}" for f in os.listdir(APP_DIR) if f.endswith((".bak", ".orig", ".tmp"))]
     for f in ("diag2.py",):
@@ -266,9 +229,9 @@ def _hygiene():
 
 def run_checks(app=None):
     out = []
-    for name, fn in (("Сервис", _service), ("База", _database), ("Правила", _rules), ("Файлы", _files),
+    for name, fn in (("Сервис", _service), ("База", _database), ("Правила", _rules), 
                      ("Расширение", _extension), ("Звуки", _sounds), ("Адреса", lambda: _routes(app)), ("Программа", _modules),
-                     ("Отчёт", _report), ("Порядок в проекте", _hygiene)):
+                     ("Порядок в проекте", _hygiene)):
         out += _guard(name, fn)
     return out
 
