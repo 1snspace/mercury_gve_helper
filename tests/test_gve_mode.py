@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from app import act_store, gve
@@ -32,7 +34,7 @@ def test_set_bad_mode_raises():
 
 def test_apply_mode():
     code, data = gve.apply_mode({"mode": "gve"})
-    assert code == 200 and data["home"] == "/gve" and gve.get_mode() == "gve"
+    assert code == 200 and data["home"] == "/admin" and gve.get_mode() == "gve"
     for bad in ({"mode": "xx"}, {}, None, ["gve"]):
         assert gve.apply_mode(bad)[0] == 400
     assert gve.get_mode() == "gve"
@@ -45,3 +47,31 @@ def test_inject_once_before_body_end():
     assert out.index('id="mh-mode"') < out.index("</body>")
     assert gve.inject(out) == out
     assert 'id="mh-mode"' in gve.inject("без тега")
+
+
+def test_is_report_path():
+    for p in ("/apk", "/apk.xlsx", "/sverka", "/sverka.xlsx", "/nauka"):
+        assert gve.is_report_path(p)
+    for p in ("/admin", "/api/home", "/acts", "/plan", "/api/mode"):
+        assert not gve.is_report_path(p)
+
+
+def test_strip_home_removes_only_reports():
+    html = ("<div class='hm-bar'><a class='b' href='/apk'>Отчёт для АПК</a>"
+            "<a class='b' href='/sverka'>Отчёт для сверки с бухгалтером</a>"
+            "<a class='b' href='/nauka'>Отчёт для научной работы</a>"
+            "<a class='b' href='/plan'>План дня</a><a class='b' href='/acts'>Все загруженные акты</a></div>")
+    out = json.loads(gve.strip_home(json.dumps({"html": html}, ensure_ascii=False)))["html"]
+    assert "/apk" not in out and "/sverka" not in out and "/nauka" not in out
+    assert "План дня" in out and "Все загруженные акты" in out
+    assert gve.strip_home("не json") == "не json"
+
+
+def test_gve_admin_hides_sections_and_renames():
+    page = ("<title>Меркурий-помощник</title><h1>Меркурий-помощник</h1>"
+            "<script>function sec(id,title,tg,body){return `x`}</script>")
+    out = gve.gve_admin(page)
+    assert "Меркурий" not in out and "ГВЭ-помощник" in out
+    for s in gve.HIDE_SECTIONS:
+        assert f'"{s}"' in out
+    assert out.count("includes(id))return '';return `x`") == 1
