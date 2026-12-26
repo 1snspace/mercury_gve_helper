@@ -11,7 +11,6 @@ from .acts_page import router as acts_router
 from .admin import router as admin_router
 from .diagnostics import router as diag_router
 from .home import router as home_router
-from .science import router as science_router
 from .plan import router as plan_router
 from .reminders import router as reminders_router
 from .settings import router as settings_router
@@ -46,7 +45,6 @@ app.include_router(acts_router)
 app.include_router(diag_router)
 app.include_router(admin_router)
 app.include_router(home_router)
-app.include_router(science_router)
 app.include_router(plan_router)
 app.include_router(reminders_router)
 app.include_router(settings_router)
