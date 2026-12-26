@@ -128,19 +128,17 @@ def extra_js():
 # Порядок проставления ВСЭ: строго по этому перечню, но только то, что есть в акте.
 VSE_ORDER = ("carcass_free", "carcass_finnoz", "carcass_provarka", "carcass_util",
              "tongue", "heart", "liver", "kidney", "hide", "kamus")
-_ROW_PREFIXES = (("оленина, овал", "carcass_free"), ("оленина, финноз", "carcass_finnoz"),
-                 ("оленина, проварка", "carcass_provarka"), ("оленина, утиль", "carcass_util"),
-                 ("язык", "tongue"), ("сердц", "heart"), ("печен", "liver"), ("почк", "kidney"),
-                 ("шкур", "hide"), ("камус", "kamus"))
+# Названия строк акта (как в act_store.act_rows_for), на которые ставится ВСЭ. Только точные совпадения:
+# «Язык финноз», «Печень финноз», «Шкуры подкожный овод» и т.п. сюда не входят.
+_ROW_KEYS = {"оленина, овал": "carcass_free", "оленина, финноз": "carcass_finnoz",
+             "оленина, проварка": "carcass_provarka", "оленина, утиль": "carcass_util",
+             "язык": "tongue", "сердце": "heart", "печень": "liver", "почки": "kidney",
+             "шкуры, овал «»": "hide", "камус": "kamus"}
 
 
 def vse_key_for_row(name):
     """Вид продукции для ВСЭ (ключ из VSE_NAMES) по названию строки акта или None."""
-    text = " ".join(str(name or "").lower().split())
-    for prefix, key in _ROW_PREFIXES:
-        if text.startswith(prefix):
-            return key
-    return None
+    return _ROW_KEYS.get(" ".join(str(name or "").lower().split()))
 
 
 def vse_queue(rows):
