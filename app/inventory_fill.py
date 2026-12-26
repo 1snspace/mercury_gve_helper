@@ -5,6 +5,7 @@
 базовый вес телёнка, самки и самца, случайный разброс, возраст телёнка, порог предупреждения.
 Расчёт скопирован как есть: у каждого животного базовый вес по категории и случайный разброс, затем всё масштабируется под вес по акту,
 округляется до целых, а остаток раздаётся по килограмму, начиная с самых тяжёлых категорий. Диапазоны весов только справочные.
+Если у животного не указан возраст, расчёт останавливается с ошибкой (иначе оно считалось бы телёнком).
 Подключение: gve.py (router.include_router).
 """
 import random
@@ -48,6 +49,9 @@ def calculate_weights(animals, total_weight, params=None, rng=random):
         raise ValueError("В группе нет животных")
     if total_weight <= 0:
         raise ValueError("Вес по акту должен быть больше нуля")
+    missing = [str(a.get("row_number", i + 1)) for i, a in enumerate(animals) if not str(a.get("age") or "").strip()]
+    if missing:
+        raise ValueError("Не указан возраст у животных (строки описи: " + ", ".join(missing) + "). Исправьте опись и загрузите её заново")
     total = int(round(total_weight))
     base_weights = params["weights"]
     spread = float(params["spread_percent"]) / 100
