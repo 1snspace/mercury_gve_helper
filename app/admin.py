@@ -428,15 +428,3 @@ async function svc(a){
 loadDays();
 </script></body></html>"""
 
-from .editor_api import router as _editor_router, extend_page
-router.include_router(_editor_router)
-PAGE = extend_page(PAGE)
-
-from .act_fix import router as _fix_router, extend_page as _fix_page
-router.include_router(_fix_router)
-PAGE = _fix_page(PAGE)
-
-from .vedomosti import router as _ved_router, extend_page as _ved_page
-router.include_router(_ved_router)
-PAGE = _ved_page(PAGE)
-

@@ -15,7 +15,7 @@ import threading
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import act_store, editor_api, gve_days, gve_rules
+from . import act_store, gve_days, gve_rules
 from .inventories_page import router as inventories_router
 from .inventory_fill import router as inventory_fill_router
 from .inventory_upload import INVENTORY_PATCH, router as inventory_upload_router
@@ -121,8 +121,6 @@ def strip_home(text):
 def gve_admin(page):
     """Страница /admin для режима ГВЭ: другое название, без вкладки «Редактор актов», без лишних разделов правил
     (включая выморозку), с разделами «ВСЭ» и «Автозаполнение» после «Предназначений» и с загрузкой описей на вкладках убойников."""
-    for part in (editor_api.NAV_BTN, editor_api.SECTION, editor_api.SCRIPT):   # вкладка «Редактор актов» целиком
-        page = page.replace(part, "", 1)
     hide = json.dumps(list(HIDE_SECTIONS))
     new = (RULES_CHECK_FILTER + gve_rules.extra_js()
            + "function sec(id,title,tg,body){if(" + hide + ".includes(id))return '';"
