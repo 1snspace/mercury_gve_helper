@@ -1,22 +1,29 @@
 """Режим работы сервиса: «ХС» (прежняя работа) или «ГВЭ» (оформление ВСЭ).
 
 Режим хранится в data/mode.json. Переключатель — плашка в правом нижнем углу каждой HTML-страницы.
+В режиме ГВЭ главная — тот же /admin, но без отчётов АПК / сверки / научной работы и с урезанными правилами:
+всё это делается на выходе (mode_middleware), сами страницы ХС не меняются.
 Подключение в ext_api.py:
     from .gve import router as gve_router, mode_middleware
     app.middleware("http")(mode_middleware)
     app.include_router(gve_router)
 """
 import json
+import re
 import threading
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import act_store, gve_days
 
 router = APIRouter()
 MODES = ("hs", "gve")
-HOME = {"hs": "/admin", "gve": "/gve"}
+HOME = {"hs": "/admin", "gve": "/admin"}
+REPORT_PREFIXES = ("/apk", "/sverka", "/nauka")
+HIDE_SECTIONS = ("tol", "shelf", "pack", "labels", "notice", "acted")
+SEC_OLD = "function sec(id,title,tg,body){return "
+REPORT_LINK = re.compile(r"<a class='b' href='/(?:apk|sverka|nauka)'>.*?</a>", re.S)
 _lock = threading.Lock()
 
 
@@ -75,6 +82,28 @@ def gve_page():
     return gve_days.page()
 
 
+def is_report_path(path):
+    """Страницы отчётов ХС (АПК, сверка, научная работа), которых нет в режиме ГВЭ."""
+    return path.startswith(REPORT_PREFIXES)
+
+
+def strip_home(text):
+    """Ответ /api/home без кнопок трёх отчётов."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(data, dict) and isinstance(data.get("html"), str):
+        data["html"] = REPORT_LINK.sub("", data["html"])
+    return json.dumps(data, ensure_ascii=False)
+
+
+def gve_admin(page):
+    """Страница /admin для режима ГВЭ: другое название и без лишних разделов правил."""
+    new = "function sec(id,title,tg,body){if(" + json.dumps(list(HIDE_SECTIONS)) + ".includes(id))return '';return "
+    return page.replace(SEC_OLD, new, 1).replace("Меркурий-помощник", "ГВЭ-помощник")
+
+
 SWITCH = """<style>#mh-mode{position:fixed;bottom:12px;right:12px;z-index:9999;display:flex;border:1px solid #d4d4d8;
 border-radius:999px;background:#fff;box-shadow:0 1px 3px #0002;overflow:hidden;font:13px Arial,sans-serif}
 #mh-mode button{border:0;background:none;padding:6px 14px;cursor:pointer;color:#52525b;font:inherit}
@@ -99,13 +128,29 @@ def inject(page):
 
 
 async def mode_middleware(request: Request, call_next):
+    gve_on = request.method == "GET" and get_mode() == "gve"
+    if gve_on and is_report_path(request.url.path):
+        return RedirectResponse("/admin", status_code=303)
     response = await call_next(request)
-    if request.method != "GET" or "text/html" not in (response.headers.get("content-type") or ""):
+    if request.method != "GET":
+        return response
+    ctype = response.headers.get("content-type") or ""
+    is_html = "text/html" in ctype
+    is_home = gve_on and request.url.path == "/api/home" and "json" in ctype
+    if not (is_html or is_home):
         return response
     body = b"".join([chunk async for chunk in response.body_iterator])
     headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type")}
+    media = "application/json" if is_home else "text/html; charset=utf-8"
     try:
-        body = inject(body.decode("utf-8")).encode("utf-8")
+        text = body.decode("utf-8")
+        if is_home:
+            text = strip_home(text)
+        else:
+            if gve_on and request.url.path == "/admin":
+                text = gve_admin(text)
+            text = inject(text)
+        body = text.encode("utf-8")
     except UnicodeDecodeError:
         pass
-    return Response(content=body, status_code=response.status_code, headers=headers, media_type="text/html; charset=utf-8")
+    return Response(content=body, status_code=response.status_code, headers=headers, media_type=media)
