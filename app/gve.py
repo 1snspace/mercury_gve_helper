@@ -17,11 +17,13 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from . import act_store, editor_api, gve_days, gve_rules
 from .inventories_page import router as inventories_router
+from .inventory_fill import router as inventory_fill_router
 from .inventory_upload import INVENTORY_PATCH, router as inventory_upload_router
 
 router = APIRouter()
 router.include_router(inventories_router)       # страница «Все загруженные описи»: /inventories
 router.include_router(inventory_upload_router)  # загрузка описей на вкладках убойников
+router.include_router(inventory_fill_router)    # автозаполнение бирок и весов: /api/gve/...
 MODES = ("hs", "gve")
 HOME = {"hs": "/admin", "gve": "/admin"}
 REPORT_PREFIXES = ("/apk", "/sverka", "/nauka")
