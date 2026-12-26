@@ -12,7 +12,7 @@ import threading
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from . import act_store
+from . import act_store, gve_days
 
 router = APIRouter()
 MODES = ("hs", "gve")
@@ -70,20 +70,9 @@ async def api_set_mode(request: Request):
     return JSONResponse(data, status_code=code)
 
 
-GVE_PAGE = ("<!doctype html><meta charset='utf-8'><title>Режим ГВЭ</title>"
-            "<style>body{font:15px Arial;margin:24px;max-width:900px}"
-            ".card{border:1px solid #e4e4e7;border-radius:12px;padding:14px 18px;margin:12px 0}</style>"
-            "<h1>Режим ГВЭ</h1>"
-            "<div class='card'><b>Раздел в разработке.</b>"
-            "<p>Здесь будут дни убоя и продукция, на которую оформляется ВСЭ.</p>"
-            "<p>Принцип работы: расширение заполняет форму, человек всё проверяет и нажимает "
-            "«Подтвердить и продолжить». Автоматических переходов между страницами нет.</p></div>"
-            "<p><a href='/admin'>← к режиму ХС</a></p>")
-
-
 @router.get("/gve", response_class=HTMLResponse)
 def gve_page():
-    return GVE_PAGE
+    return gve_days.page()
 
 
 SWITCH = """<style>#mh-mode{position:fixed;bottom:12px;right:12px;z-index:9999;display:flex;border:1px solid #d4d4d8;
