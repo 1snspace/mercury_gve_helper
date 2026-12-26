@@ -85,6 +85,13 @@ def get_inventory(inv_id):
     return out
 
 
+def update_groups(inv_id, groups):
+    """Записывает изменённые группы (рассчитанные веса, отметки «заполнено»); исходный .xlsx не меняется."""
+    data = json.dumps({"groups": groups}, ensure_ascii=False)
+    with _conn() as c:
+        c.execute("UPDATE inventories SET data=? WHERE id=?", (data, inv_id))
+
+
 def get_source(inv_id):
     """Исходный файл: (имя, байты) или None."""
     with _conn() as c:
