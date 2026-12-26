@@ -13,14 +13,6 @@ def test_manifest_loads_gve_fill_after_content():
     scripts = next(s["js"] for s in manifest["content_scripts"] if "content.js" in s["js"])
     assert "gve_fill.js" in scripts and scripts.index("gve_fill.js") > scripts.index("content.js")
     assert (EXT / "gve_fill.js").exists()
-    assert manifest["version"] == "1.10.0"
-
-
-def test_manifest_scripts_all_exist():
-    manifest = json.loads(_read("manifest.json"))
-    for block in manifest["content_scripts"]:
-        for name in block["js"]:
-            assert (EXT / name).exists(), name
 
 
 def test_background_routes_and_helper_header():

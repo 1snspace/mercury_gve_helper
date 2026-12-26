@@ -1,36 +1,58 @@
-"""Расширение: все файлы из manifest.json существуют, а порядок подключения скриптов не ломает общие функции."""
+"""Расширение ГВЭ: состав файлов, порядок подключения, звук и отсутствие остатков ХС."""
 import json
 import re
 from pathlib import Path
 
 EXT = Path(__file__).resolve().parent.parent / "extension"
+ROOT = EXT.parent
+
+
+def _read(name):
+    return (EXT / name).read_text(encoding="utf-8")
 
 
 def _manifest():
-    return json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))
+    return json.loads(_read("manifest.json"))
 
 
-def _scripts():
-    out = [_manifest()["background"]["service_worker"]]
-    for cs in _manifest()["content_scripts"]:
-        out += cs["js"]
-    return out
+def _page_scripts():
+    return next(cs["js"] for cs in _manifest()["content_scripts"] if "content.js" in cs["js"])
 
 
 def test_every_file_in_manifest_exists():
-    missing = [p for p in _scripts() if not (EXT / p).is_file()]
-    popup = _manifest()["action"]["default_popup"]
-    if not (EXT / popup).is_file():
-        missing.append(popup)
+    m = _manifest()
+    names = [m["background"]["service_worker"]] + [p for cs in m["content_scripts"] for p in cs["js"]]
+    missing = [p for p in names if not (EXT / p).is_file()]
     assert not missing, f"в manifest.json указаны, но не лежат в extension/: {missing}"
+    assert "default_popup" not in m["action"]
 
 
-def test_shared_functions_are_defined_before_they_are_used():
-    """Скрипты расширения делят одну область видимости: функция должна быть объявлена в файле, который подключён раньше."""
-    order = _manifest()["content_scripts"][-1]["js"]
-    text = {name: (EXT / name).read_text(encoding="utf-8") for name in order}
-    for name, fn in (("error_watch.js", "mhBeep"), ("day_logic.js", "mhDayParseLine"), ("day_logic.js", "mhDayMarkBlocker"), ("raw_logic.js", "mhRawOpenRow"), ("raw_logic.js", "mhRawStableTable")):
-        assert re.search(rf"function\s+{fn}\b", text[name]), f"{fn} не объявлена в {name}"
-        for user in order:
-            if user != name and re.search(rf"\b{fn}\(", text[user]):
-                assert order.index(name) < order.index(user), f"{name} должен подключаться раньше {user}"
+def test_page_scripts_are_only_the_gve_ones_in_the_right_order():
+    assert _page_scripts() == ["content.js", "error_watch.js", "gve_fill.js"]
+
+
+def test_mhbeep_is_declared_and_uses_the_sound_route():
+    src = _read("error_watch.js")
+    assert re.search(r"function\s+mhBeep\s*\(", src) and 'ask("sound"' in src
+
+
+def test_background_keeps_sound_and_gve_routes_only():
+    bg = _read("background.js")
+    for route in ("sound:", "sound_note:", "gve_groups:", "gve_animals:", "gve_calc:", "gve_status:"):
+        assert route in bg
+    for gone in ("raw_plan", "raw_freeze", "check_template", "template_extras", "mark_act", "plan_done", "plan_queue", "check:", "expected:", "acts:"):
+        assert gone not in bg, gone
+    assert "async function playSound" in bg and "ensureOffscreen" in bg
+
+
+def test_the_icon_click_opens_the_start_page():
+    assert "chrome.action.onClicked.addListener" in _read("background.js")
+    assert re.search(r"async function openStartPage", _read("menu.js"))
+
+
+def test_hs_files_are_removed():
+    left = [n for n in ("day_logic.js", "day_run.js", "queue_logic.js", "queue_run.js", "raw_logic.js", "template_cleanup.js",
+                        "weight_logic.js", "live_weight.js", "popup.js", "popup.html") if (EXT / n).exists()]
+    assert not left, f"остатки ХС: {left}"
+    for name in ("day_logic", "error_watch", "queue_logic", "queue_resume", "raw_logic", "weight_logic"):
+        assert not (ROOT / "tests_js" / f"{name}.test.js").exists(), name
