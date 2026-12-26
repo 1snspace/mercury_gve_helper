@@ -1,14 +1,11 @@
-"""Локальный сервис: хранилище актов + проверка карточек и шаблонов для расширения.
+"""Локальный сервис: хранилище актов, страницы и автозаполнение описей для расширения.
 Запуск: python run.py   Главная: http://localhost:8000/"""
 import html, os, shutil, tempfile
 from urllib.parse import quote
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
-from .card_rules import check_card, FREEZE_MIN, FREEZE_MAX
+from .card_rules import FREEZE_MIN, FREEZE_MAX
 from .act_parser import parse_act
-from .template_rules import check_template
-from .template_extras import find_extras
-from .autofill import build_expected, notice_issues
 from . import act_store
 from .acts_page import router as acts_router
 from .admin import router as admin_router
@@ -16,8 +13,6 @@ from .diagnostics import router as diag_router
 from .home import router as home_router
 from .science import router as science_router
 from .plan import router as plan_router
-from .raw_plan import raw_plan
-from .raw_freeze import raw_freeze_plan, raw_freeze_match
 from .reminders import router as reminders_router
 from .settings import router as settings_router
 from .backup import router as backup_router
@@ -34,27 +29,6 @@ async def _chrome(request, call_next):
     return await chrome_process(request, await call_next(request))
 
 app.middleware("http")(mode_middleware)
-
-@app.post("/api/raw_freeze_plan")
-def api_raw_freeze_plan(data: dict):
-    try:
-        return raw_freeze_plan(data)
-    except Exception as ex:
-        return {"error": f"Ошибка плана сырья: {type(ex).__name__}: {ex}"}
-
-@app.post("/api/raw_freeze_match")
-def api_raw_freeze_match(data: dict):
-    try:
-        return raw_freeze_match(data)
-    except Exception as ex:
-        return {"error": f"Ошибка подбора записи: {type(ex).__name__}: {ex}"}
-
-@app.post("/api/raw_plan")
-def api_raw_plan(data: dict):
-    try:
-        return raw_plan(data)
-    except Exception as ex:
-        return {"error": f"Ошибка плана сырья: {type(ex).__name__}: {ex}"}
 
 @app.get("/favicon.ico")
 async def favicon():
@@ -115,46 +89,6 @@ async def api_upload_act(file: UploadFile = File(...), act_date: str = Form(""),
         return {"error": f"Ошибка чтения файла: {ex}"}
     act = act_store.get_act(act_id)
     return {"ok": True, "id": act_id, "label": act["label"], "owners": len(parsed["scopes"]), "notes": parsed["notes"]}
-
-
-@app.post("/api/check_card")
-def api_check_card(card: dict):
-    try:
-        card = act_store.attach_act(card)
-    except Exception as ex:
-        return {"point": None, "frozen": None, "issues": [
-            {"level": "error", "field": "act", "message": f"Ошибка чтения акта: {type(ex).__name__}: {ex}"}]}
-    result = check_card(card)
-    try:
-        result["issues"] += notice_issues(card)
-    except Exception:
-        pass
-    return result
-
-
-@app.post("/api/check_template")
-def api_check_template(data: dict):
-    try:
-        return check_template(data)
-    except Exception as ex:
-        return {"point": None, "frozen": None, "issues": [
-            {"level": "error", "message": f"Внутренняя ошибка проверки шаблона: {type(ex).__name__}: {ex}"}]}
-
-
-@app.post("/api/template_extras")
-def api_template_extras(data: dict):
-    try:
-        return find_extras(data)
-    except Exception as ex:
-        return {"error": f"Ошибка поиска лишних строк: {type(ex).__name__}: {ex}"}
-
-
-@app.post("/api/expected")
-def api_expected(card: dict):
-    try:
-        return build_expected(card)
-    except Exception as ex:
-        return {"error": f"Ошибка расчёта: {type(ex).__name__}: {ex}"}
 
 
 @app.post("/upload")
