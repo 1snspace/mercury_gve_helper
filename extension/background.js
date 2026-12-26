@@ -12,6 +12,9 @@ const post = body => ({method: "POST", headers: {"Content-Type": "application/js
 const postHelper = body => ({method: "POST", headers: {"Content-Type": "application/json", "X-Helper": "1"}, body: JSON.stringify(body)});
 const unwrap = r => (r && r.ok && r.data) ? r.data : r;
 
+// Щелчок по значку расширения открывает стартовую страницу сервиса (openStartPage объявлена в menu.js)
+if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListener(() => openStartPage());
+
 // ---- звуковой сигнал: звук играет скрытая страница offscreen.html (работает и без нажатия кнопки на странице) ----
 async function ensureOffscreen() {
   const url = chrome.runtime.getURL("offscreen.html");
@@ -23,7 +26,7 @@ async function ensureOffscreen() {
   } catch (e) {}
   try {
     await chrome.offscreen.createDocument({url: "offscreen.html", reasons: ["AUDIO_PLAYBACK"],
-      justification: "Звуковой сигнал о завершении или ошибке заполнения транзакции"});
+      justification: "Звуковой сигнал о завершении или ошибке заполнения"});
   } catch (e) {
     if (!/single offscreen|already exists/i.test(String(e))) throw e;
   }
@@ -76,17 +79,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const routes = {
     sound: async () => playSound(msg.kind),
     sound_note: async () => { console.warn(`[Меркурий-помощник] сигнал «${msg.kind}»: ${msg.why}. Играет встроенный сигнал.`); return {ok: true}; },
-    raw_freeze_plan: async () => unwrap(await call("/api/raw_freeze_plan", post(msg.data))),
-    raw_freeze_match: async () => unwrap(await call("/api/raw_freeze_match", post(msg.data))),
-    raw_plan: async () => unwrap(await call("/api/raw_plan", post(msg.data))),
-    check: async () => unwrap(await call("/api/check_card", post(msg.card))),
-    check_template: async () => unwrap(await call("/api/check_template", post(msg.data))),
-    template_extras: async () => unwrap(await call("/api/template_extras", post(msg.data))),
-    expected: async () => unwrap(await call("/api/expected", post(msg.card))),
-    mark_act: async () => unwrap(await call("/admin/api/mark-act", post(msg.data))),
-    plan_done: async () => unwrap(await call("/api/plan_done", post(msg.data))),
-    plan_queue: async () => unwrap(await call("/api/plan_queue")),
-    acts: async () => unwrap(await call("/api/acts")),
     gve_groups: async () => unwrap(await call("/api/gve/groups")),
     gve_animals: async () => unwrap(await call("/api/gve/animals/" + encodeURIComponent(msg.inv) + "/" + encodeURIComponent(msg.index))),
     gve_calc: async () => unwrap(await call("/api/gve/calculate-weights", postHelper(msg.data))),
