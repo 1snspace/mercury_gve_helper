@@ -24,6 +24,7 @@ from .backup import router as backup_router
 from .appearance import router as appearance_router
 from .rules_check import router as rules_check_router
 from .chrome import process as chrome_process
+from .gve import router as gve_router, mode_middleware
 
 app = FastAPI(title="Меркурий-помощник")
 
@@ -31,6 +32,8 @@ app = FastAPI(title="Меркурий-помощник")
 @app.middleware("http")
 async def _chrome(request, call_next):
     return await chrome_process(request, await call_next(request))
+
+app.middleware("http")(mode_middleware)
 
 @app.post("/api/raw_freeze_plan")
 def api_raw_freeze_plan(data: dict):
@@ -76,6 +79,7 @@ app.include_router(settings_router)
 app.include_router(backup_router)
 app.include_router(appearance_router)
 app.include_router(rules_check_router)
+app.include_router(gve_router)
 
 
 def _save_upload(file, act_date, point):
