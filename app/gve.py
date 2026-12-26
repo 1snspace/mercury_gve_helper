@@ -16,12 +16,16 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import act_store, gve_days
+from .inventories_page import router as inventories_router
 
 router = APIRouter()
+router.include_router(inventories_router)       # страница «Все загруженные описи»: /inventories
 MODES = ("hs", "gve")
 HOME = {"hs": "/admin", "gve": "/admin"}
 REPORT_PREFIXES = ("/apk", "/sverka", "/nauka")
 HIDE_SECTIONS = ("tol", "shelf", "pack", "labels", "notice", "acted")
+ACTS_LINK = "<a class='b' href='/acts'>Все загруженные акты</a>"
+INVENTORIES_LINK = "<a class='b' href='/inventories'>Все загруженные описи</a>"
 SEC_OLD = "function sec(id,title,tg,body){return "
 REPORT_LINK = re.compile(r"<a class='b' href='/(?:apk|sverka|nauka)'>.*?</a>", re.S)
 _lock = threading.Lock()
@@ -88,13 +92,16 @@ def is_report_path(path):
 
 
 def strip_home(text):
-    """Ответ /api/home без кнопок трёх отчётов."""
+    """Ответ /api/home без кнопок трёх отчётов и с кнопкой «Все загруженные описи» после «Все загруженные акты»."""
     try:
         data = json.loads(text)
     except ValueError:
         return text
     if isinstance(data, dict) and isinstance(data.get("html"), str):
-        data["html"] = REPORT_LINK.sub("", data["html"])
+        page = REPORT_LINK.sub("", data["html"])
+        if INVENTORIES_LINK not in page:
+            page = page.replace(ACTS_LINK, ACTS_LINK + INVENTORIES_LINK, 1)
+        data["html"] = page
     return json.dumps(data, ensure_ascii=False)
 
 
