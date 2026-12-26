@@ -123,3 +123,32 @@ def extra_js():
     defaults = {"vse": VSE_DEFAULTS, "autofill": AUTOFILL_DEFAULTS}
     return (EXTRA_JS.replace("__DEF__", json.dumps(defaults, ensure_ascii=False))
             .replace("__NAMES__", json.dumps([[k, v] for k, v in VSE_NAMES.items()], ensure_ascii=False)))
+
+
+# Порядок проставления ВСЭ: строго по этому перечню, но только то, что есть в акте.
+VSE_ORDER = ("carcass_free", "carcass_finnoz", "carcass_provarka", "carcass_util",
+             "tongue", "heart", "liver", "kidney", "hide", "kamus")
+_ROW_PREFIXES = (("оленина, овал", "carcass_free"), ("оленина, финноз", "carcass_finnoz"),
+                 ("оленина, проварка", "carcass_provarka"), ("оленина, утиль", "carcass_util"),
+                 ("язык", "tongue"), ("сердц", "heart"), ("печен", "liver"), ("почк", "kidney"),
+                 ("шкур", "hide"), ("камус", "kamus"))
+
+
+def vse_key_for_row(name):
+    """Вид продукции для ВСЭ (ключ из VSE_NAMES) по названию строки акта или None."""
+    text = " ".join(str(name or "").lower().split())
+    for prefix, key in _ROW_PREFIXES:
+        if text.startswith(prefix):
+            return key
+    return None
+
+
+def vse_queue(rows):
+    """Очередь ВСЭ по строкам акта (парное: qty_d, w_d): только продукция с весом, в порядке VSE_ORDER, внутри вида - как в акте."""
+    found = []
+    for name, row in (rows or {}).items():
+        key = vse_key_for_row(name)
+        weight = (row or {}).get("w_d")
+        if key and isinstance(weight, (int, float)) and weight > 0:
+            found.append({"key": key, "title": VSE_NAMES[key], "row": name, "qty": row.get("qty_d"), "weight": weight})
+    return sorted(found, key=lambda item: VSE_ORDER.index(item["key"]))
