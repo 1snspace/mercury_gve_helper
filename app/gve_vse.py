@@ -1,4 +1,4 @@
-"""Очередь ВСЭ для расширения (сервисная часть): список актов и очередь позиций по акту убойщика.
+"""Очередь ВСЭ для расширения (сервисная часть): список актов, очередь позиций по акту убойщика и поиск записи в списке продукции.
 
 По акту берутся только строки с парным весом из перечня ВСЭ (gve_rules.vse_queue) в фиксированном порядке:
 овал, финноз, проварка, утиль, язык, сердце, печень, почки, шкуры, камус. К каждой позиции добавлено правило ВСЭ
@@ -6,27 +6,30 @@
 
 К каждой позиции добавлен блок search: по чему искать запись в списке «Вырабатываемая продукция». Числа голов в этом
 списке нет, поэтому ищем по объёму (кг, а для камуса штуки), словам в наименовании и маркировке; qty остаётся справочно.
+Сам поиск по строкам списка, которые присылает расширение, делает gve_match (POST /api/gve/vse/match).
 Подключение: gve.py (router.include_router).
 """
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from . import act_store, gve_rules
+from . import act_store, gve_match, gve_rules
 
 router = APIRouter()
 
 _NAME = {"carcass_free": "в тушах", "carcass_finnoz": "в тушах", "carcass_provarka": "в тушах", "carcass_util": "в тушах",
          "tongue": "язык", "heart": "сердц", "liver": "печен", "kidney": "почк", "hide": "шкур", "kamus": "камус"}
 # Слова в колонке «Маркировка/клеймо» (для туш; у финноза и проварки они одинаковые, различаются они только объёмом).
-_MARKING = {"carcass_free": "овальное клеймо", "carcass_finnoz": "обезвреживание",
-            "carcass_provarka": "обезвреживание", "carcass_util": "утилизация"}
+# Для свободной реализации слово не требуется, но обезвреживание и утилизация исключаются.
+_MARKING = {"carcass_finnoz": "обезвреживание", "carcass_provarka": "обезвреживание", "carcass_util": "утилизация"}
+_MARKING_NOT = {"carcass_free": ["обезвреж", "утилиз"]}
 
 
 def search_params(item, act_date):
     """Параметры поиска записи в «Вырабатываемой продукции» для позиции очереди (item из gve_rules.vse_queue).
 
     volume: вес в кг (для камуса число штук), как в колонке «Объём»; name_has / name_not: слова наименования
-    (нижний регистр, без ё); marking: слово маркировки или пусто; made: дата выработки ГГГГ-ММ-ДД (дата акта).
+    (нижний регистр, без ё); marking / marking_not: слова маркировки, которые нужны и которых быть не должно;
+    made: дата выработки ГГГГ-ММ-ДД (дата акта).
     """
     key = item["key"]
     util = key == "carcass_util"
@@ -34,7 +37,7 @@ def search_params(item, act_date):
     return {"volume": item["qty"] if kamus else item["weight"], "unit": "шт" if kamus else "кг",
             "name_has": [_NAME[key]] + (["утиль"] if util else []),
             "name_not": ["морож"] + ([] if util else ["утиль"]),
-            "marking": _MARKING.get(key, ""), "made": act_date}
+            "marking": _MARKING.get(key, ""), "marking_not": _MARKING_NOT.get(key, []), "made": act_date}
 
 
 def acts():
@@ -69,3 +72,15 @@ def api_queue(act_id: int, scope: str = ""):
         return JSONResponse(queue_for_act(act_id, scope))
     except KeyError as ex:
         return JSONResponse({"ok": False, "error": str(ex.args[0])}, status_code=404)
+
+
+@router.post("/api/gve/vse/match")
+async def api_match(request: Request):
+    if request.headers.get("x-helper") != "1":
+        return JSONResponse({"ok": False}, status_code=403)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    code, data = gve_match.apply(body)
+    return JSONResponse(data, status_code=code)
