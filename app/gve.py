@@ -15,7 +15,7 @@ import threading
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import act_store, gve_days, gve_rules
+from . import act_store, editor_api, gve_days, gve_rules
 from .inventories_page import router as inventories_router
 from .inventory_upload import INVENTORY_PATCH, router as inventory_upload_router
 
@@ -31,6 +31,15 @@ INVENTORIES_LINK = "<a class='b' href='/inventories'>Все загруженны
 SEC_OLD = "function sec(id,title,tg,body){return "
 REPORT_LINK = re.compile(r"<a class='b' href='/(?:apk|sverka|nauka)'>.*?</a>", re.S)
 _lock = threading.Lock()
+
+# Проверка правил (/admin/api/rules/check) в ГВЭ не показывает замечания по убранным разделам: выморозка, допуски, сроки годности,
+# упаковка, этикетки и клейма, примечание для туш, расчёт весов редактора актов. Сами правила в rules.json не трогаются.
+RULES_CHECK_FILTER = r"""(function(){const f=window.fetch,h=/^(tolerance_kg|freeze|shelf_life|no_shelf_life|packaging|sack_kg|labels|stamp_codes|notice|act_editor)/;
+window.fetch=function(u){const p=f.apply(this,arguments);
+ if(String(u).indexOf('/admin/api/rules/check')<0)return p;
+ return p.then(r=>r.clone().json().then(j=>{j.problems=(j.problems||[]).filter(x=>!h.test(x.path||''));
+  return new Response(JSON.stringify(j),{status:r.status,statusText:r.statusText,headers:{'Content-Type':'application/json'}})}))}})();
+"""
 
 
 def _path():
@@ -108,10 +117,12 @@ def strip_home(text):
 
 
 def gve_admin(page):
-    """Страница /admin для режима ГВЭ: другое название, без лишних разделов правил, с разделами «ВСЭ» и «Автозаполнение» после «Предназначений»
-    и с загрузкой описей на вкладках убойников."""
+    """Страница /admin для режима ГВЭ: другое название, без вкладки «Редактор актов», без лишних разделов правил
+    (включая выморозку), с разделами «ВСЭ» и «Автозаполнение» после «Предназначений» и с загрузкой описей на вкладках убойников."""
+    for part in (editor_api.NAV_BTN, editor_api.SECTION, editor_api.SCRIPT):   # вкладка «Редактор актов» целиком
+        page = page.replace(part, "", 1)
     hide = json.dumps(list(HIDE_SECTIONS))
-    new = (gve_rules.extra_js()
+    new = (RULES_CHECK_FILTER + gve_rules.extra_js()
            + "function sec(id,title,tg,body){if(" + hide + ".includes(id))return '';"
            + "var h=gveSec0(id,title,tg,body);return id==='purp'?h+gveExtra():h}"
            + "function gveSec0(id,title,tg,body){return ")
