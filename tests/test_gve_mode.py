@@ -74,4 +74,6 @@ def test_gve_admin_hides_sections_and_renames():
     assert "Меркурий" not in out and "ГВЭ-помощник" in out
     for s in gve.HIDE_SECTIONS:
         assert f'"{s}"' in out
-    assert out.count("includes(id))return '';return `x`") == 1
+    wrapped = ("includes(id))return '';var h=gveSec0(id,title,tg,body);return id==='purp'?h+gveExtra():h}"
+               "function gveSec0(id,title,tg,body){return `x`")
+    assert out.count(wrapped) == 1
