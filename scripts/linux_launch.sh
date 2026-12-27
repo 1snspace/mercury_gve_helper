@@ -9,7 +9,7 @@ PIDFILE="/tmp/mercury_helper.pid"
 PY="$DIR/.venv/bin/python"
 [ -x "$PY" ] || PY="python3"
 
-# Сервис отвечает? curl не нужен: проверяем через Python
+# Сервис отвечает? Проверяем через Python, дополнительных программ не нужно
 up() {
   "$PY" -c 'import sys, urllib.request, urllib.error
 try:
