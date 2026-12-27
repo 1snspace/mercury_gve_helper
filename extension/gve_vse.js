@@ -1,8 +1,10 @@
 // ===== ГВЭ-помощник: поиск записи для ВСЭ в списке «Вырабатываемая продукция» =====
 // Работает на странице журнала продукции (таблица table.emplist). Одна позиция за раз: акт -> очередь ВСЭ -> выбор позиции -> «Найти запись».
 // К следующей позиции расширение само не переходит. Сам поиск делает сервис (POST /api/gve/vse/match), здесь только чтение строк и подсветка.
+// Найденную позицию запоминает в chrome.storage (gve_vse_pick) для страниц записи и формы ВСЭ (gve_vse_form.js) и даёт обычную ссылку на запись.
 (function () {
   const TABLE = "table.emplist";
+  const LINK = "display:inline-block;padding:8px 14px;background:#7a2a1d;color:#fff;border-radius:6px;font-size:15px;text-decoration:none;margin:4px 0";
   const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
   const fmtDate = iso => String(iso || "").split("-").reverse().join(".");
   const clean = s => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
@@ -52,13 +54,14 @@
   }
 
   async function init() {
-    const root = mhPanel("ГВЭ-помощник: ВСЭ", 360, `
-      <div class="row">Акт: <select id="act" style="max-width:290px;width:100%"></select></div>
-      <div class="row" id="scopeRow" style="display:none">Владелец: <select id="scope" style="max-width:260px"></select></div>
+    const root = mhPanel("ГВЭ-помощник: ВСЭ", 400, `
+      <div class="row">Акт: <select id="act" style="max-width:340px;width:100%"></select></div>
+      <div class="row" id="scopeRow" style="display:none">Владелец: <select id="scope" style="max-width:300px"></select></div>
       <div class="row"><button id="reload">Обновить акты</button><button id="load">Загрузить очередь</button></div>
-      <div class="row">Позиция: <select id="pos" style="max-width:290px;width:100%"></select></div>
+      <div class="row">Позиция: <select id="pos" style="max-width:340px;width:100%"></select></div>
       <div class="row"><button id="find">Найти запись</button><button id="unmark">Снять подсветку</button></div>
       <div class="row muted" id="msg"></div>
+      <div class="row" id="open"></div>
       <div class="row" id="info">Очередь не загружена</div>`);
     const $ = id => root.getElementById(id);
     let acts = [], queue = null, marked = [];
@@ -102,17 +105,27 @@
       if (!res || res.error || !res.ok) { msg("Не удалось загрузить очередь: " + ((res && res.error) || "нет ответа")); return; }
       queue = res;
       unmark();
+      $("open").innerHTML = "";
       $("pos").innerHTML = res.items.map((it, i) => `<option value="${i}">${i + 1}. ${esc(it.title)}: ${esc(it.search.volume)} ${esc(it.search.unit)}</option>`).join("");
       await stash({gve_vse_act: $("act").value, gve_vse_scope: $("scope").value});
       msg(res.items.length ? "Очередь загружена. Выбери позицию и нажми «Найти запись»." : "В акте нет продукции для ВСЭ.");
       showInfo(res.items[0]);
     }
 
+    // Запоминаем найденную позицию и даём обычную ссылку на запись: открыть её нажатием должен человек
+    async function rememberFound(pk, item, index) {
+      await stash({gve_vse_pick: {pk: String(pk), at: Date.now(), act: queue.act.label, index, total: queue.items.length, item}});
+      const url = location.origin + "/gve/operatorui?_action=showRealTrafficVUForm&trafficPk=" + encodeURIComponent(pk) + "&pageList=1&showAction=listProduced&stateMenu=2";
+      $("open").innerHTML = `<a style="${LINK}" href="${esc(url)}">Открыть запись ${esc(pk)}</a>`;
+    }
+
     async function findRecord() {
       if (!queue || !queue.items.length) { msg("Сначала загрузи очередь"); return; }
-      const item = queue.items[Number($("pos").value)];
+      const index = Number($("pos").value);
+      const item = queue.items[index];
       if (!item) { msg("Выбери позицию"); return; }
       unmark();
+      $("open").innerHTML = "";
       showInfo(item);
       const rows = pageRows();
       if (!rows.length) { msg("В списке нет строк. Открой «Журнал продукции» с неоформленной продукцией."); return; }
@@ -125,6 +138,7 @@
         mark(hit, "#fff3a0");
         if (hit[0]) hit[0].tr.scrollIntoView({block: "center"});
         const c = res.candidates[0];
+        await rememberFound(res.pk, item, index);
         msg(`Найдена запись ${c.pk}: ${c.name}, ${c.volume}. Строка подсвечена.` + pages);
       } else if (res.status === "ambiguous") {
         res.candidates.forEach(c => mark(byPk(c.pk), "#ffd199"));
@@ -141,7 +155,7 @@
     $("reload").onclick = loadActs;
     $("load").onclick = loadQueue;
     $("find").onclick = findRecord;
-    $("unmark").onclick = () => { unmark(); msg("Подсветка снята"); };
+    $("unmark").onclick = () => { unmark(); $("open").innerHTML = ""; msg("Подсветка снята"); };
 
     if (await loadActs()) {
       const saved = await store(["gve_vse_act", "gve_vse_scope"]);

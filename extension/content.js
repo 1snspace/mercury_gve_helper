@@ -23,13 +23,14 @@ function mhPanel(title, width, html) {
   host.style.cssText = "all:initial;position:fixed;top:60px;right:10px;z-index:2147483647;";
   const root = host.attachShadow({mode: "open"});
   root.innerHTML = `<style>
-    .box{width:${width}px;max-height:78vh;overflow:auto;background:#fff;border:2px solid #7a2a1d;border-radius:6px;font:13px Arial,sans-serif;color:#222;box-shadow:0 2px 8px #0005}
-    .head{background:#7a2a1d;color:#fff;padding:6px 8px;cursor:pointer}
-    .row{padding:6px 8px 0}
-    button{font:13px Arial,sans-serif;padding:2px 8px;margin:2px 2px 2px 0;cursor:pointer}
-    select{font:13px Arial,sans-serif;max-width:230px}
-    .ok{color:#1a7f37}.error{color:#c62828}.warn{color:#b26a00}.info{color:#555}.muted{color:#888;font-size:12px}
-    .line{margin:3px 0}
+    .box{width:${width}px;max-height:78vh;overflow:auto;background:#fff;border:2px solid #7a2a1d;border-radius:6px;font:15px Arial,sans-serif;color:#222;box-shadow:0 2px 8px #0005}
+    .head{background:#7a2a1d;color:#fff;padding:8px 10px;cursor:pointer;font-size:16px}
+    .row{padding:8px 10px 0}
+    button{font:15px Arial,sans-serif;padding:6px 12px;margin:3px 3px 3px 0;cursor:pointer}
+    select{font:15px Arial,sans-serif;max-width:230px;padding:3px}
+    input{font:15px Arial,sans-serif;padding:3px}
+    .ok{color:#1a7f37}.error{color:#c62828}.warn{color:#b26a00}.info{color:#555}.muted{color:#888;font-size:14px}
+    .line{margin:4px 0}
   </style><div class="box"><div class="head" id="head">${title} ▾</div><div id="content">${html}</div></div>`;
   document.body.appendChild(host);
   const content = root.getElementById("content");
