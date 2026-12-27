@@ -15,6 +15,7 @@
   const num = s => { const m = String(s == null ? "" : s).replace(/\s/g, "").replace(",", ".").match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : NaN; };
   const same = (a, b) => Math.abs(a - b) < 0.05;
   const store = keys => new Promise(r => chrome.storage.local.get(keys, r));
+  const stash = obj => new Promise(r => chrome.storage.local.set(obj, r));
   const GOOD = "3px solid #1a7f37", BAD = "3px solid #c62828";
   const BTN = "display:inline-block;padding:8px 14px;background:#7a2a1d;color:#fff;border-radius:6px;font-size:15px;text-decoration:none;margin:4px 0";
 
@@ -36,8 +37,9 @@
     el.dispatchEvent(new Event("blur", {bubbles: true}));
   }
 
-  // Запись журнала: сверка с актом и ссылка «Добавить» из блока «Ветсанэкспертиза»
-  function recordChecks(add, s) {
+  // Запись журнала: сверка с актом и ссылка «Добавить» из блока «Ветсанэкспертиза».
+  // pk из этой ссылки запоминается: на форме добавления pk в адресе не равен номеру записи журнала.
+  function recordChecks(add, s, pick) {
     const vol = labelValue("объем:"), made = labelValue("дата выработки"), name = labelValue("наименование продукции");
     if (name) add("info", "Продукция: " + name);
     if (vol) add(same(num(vol), s.volume) ? "ok" : "error", `Объём в записи: ${vol}; по акту: ${s.volume} ${s.unit}.`);
@@ -51,6 +53,8 @@
     const link = title && title.querySelector('a[href*="_action=addExpertiseForm"]');
     if (!link) { add("error", "Ссылка «Добавить» в блоке «Ветсанэкспертиза» не найдена."); return {}; }
     link.style.outline = GOOD;
+    const addPk = new URL(link.href, location.href).searchParams.get("pk") || "";
+    stash({gve_vse_add: {trafficPk: String(pick.pk), pk: addPk}});
     return {html: `<a style="${BTN}" href="${esc(link.href)}">Открыть форму добавления ВСЭ</a>`};
   }
 
@@ -79,19 +83,24 @@
       return;
     }
     const item = pick.item, s = item.search;
-    // В адресе формы добавления pk — не номер записи журнала; номер записи лежит в anchor (td<номер>)
+    const added = (await store(["gve_vse_add"])).gve_vse_add || {};
+    const urlPk = String(params.get("pk") || "");
     const anchor = String(params.get("anchor") || "").replace(/^td/, "");
-    const pk = String(action === RECORD ? (params.get("trafficPk") || "") : (anchor || params.get("pk") || ""));
     const head = `<div class="line">Акт: ${esc(pick.act)}</div>
       <div class="line">Позиция <b>${pick.index + 1} из ${pick.total}</b>: ${esc(item.title)}</div>
       <div class="line">По акту: объём <b>${esc(s.volume)} ${esc(s.unit)}</b>, дата выработки ${esc(fmtDate(s.made))}</div>`;
 
+    // Запись совпадает, если: это запись журнала с нужным trafficPk; или на форме добавления pk равен pk ссылки
+    // «Добавить», запомненного для этой же записи; или anchor (td<номер>) равен номеру записи.
+    const mineNow = action === RECORD ? String(params.get("trafficPk") || "") === String(pick.pk)
+      : (!!urlPk && added.trafficPk === String(pick.pk) && added.pk === urlPk) || anchor === String(pick.pk) || urlPk === String(pick.pk);
+    const shown = action === RECORD ? String(params.get("trafficPk") || "") : (anchor || urlPk);
+
     function render() {
       const lines = [];
       const add = (cls, text) => lines.push(`<div class="line ${cls}">${esc(text)}</div>`);
-      const mine = pk === String(pick.pk);
-      add(mine ? "ok" : "error", mine ? `Запись ${pk} совпадает с найденной.` : `Это не найденная запись: ожидалась ${pick.pk}, открыта ${pk || "—"}.`);
-      const go = action === RECORD ? recordChecks(add, s) : addChecks(add, s, item, render);
+      add(mineNow ? "ok" : "error", mineNow ? `Запись ${pick.pk} совпадает с найденной.` : `Это не найденная запись: ожидалась ${pick.pk}, открыта ${shown || "—"}. Открывайте форму ссылкой «Открыть форму добавления ВСЭ» со страницы записи.`);
+      const go = action === RECORD ? recordChecks(add, s, pick) : addChecks(add, s, item, render);
       $("info").innerHTML = head + lines.join("");
       $("go").innerHTML = go.html || "";
       if (go.bind) go.bind(root);
