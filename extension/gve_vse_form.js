@@ -53,7 +53,7 @@
     const link = title && title.querySelector('a[href*="_action=addExpertiseForm"]');
     if (!link) { add("error", "Ссылка «Добавить» в блоке «Ветсанэкспертиза» не найдена."); return {}; }
     link.style.outline = GOOD;
-    const addPk = new URL(link.href, location.href).searchParams.get("pk") || "";
+    const addPk = new URL(link.href).searchParams.get("pk") || "";
     stash({gve_vse_add: {trafficPk: String(pick.pk), pk: addPk}});
     return {html: `<a style="${BTN}" href="${esc(link.href)}">Открыть форму добавления ВСЭ</a>`};
   }
