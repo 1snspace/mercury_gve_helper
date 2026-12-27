@@ -68,8 +68,10 @@ def test_service_rules_for_every_position_match_the_agreed_texts():
 
 
 def test_queue_items_carry_the_words_for_the_product_check():
-    expected = {"carcass_free": ["в тушах"], "carcass_util": ["в тушах"], "tongue": ["субпродукт"], "heart": ["субпродукт"],
-                "liver": ["субпродукт"], "kidney": ["субпродукт"], "hide": ["шкур"], "kamus": ["шкур", "камус"]}
+    carcass = ["на кости", "в тушах"]
+    expected = {"carcass_free": carcass, "carcass_finnoz": carcass, "carcass_provarka": carcass, "carcass_util": carcass,
+                "tongue": ["субпродукт"], "heart": ["субпродукт"], "liver": ["субпродукт"], "kidney": ["субпродукт"],
+                "hide": ["шкур"], "kamus": ["шкур", "камус"]}
     for key, words in expected.items():
         item = {"key": key, "qty": 1, "weight": 1.0}
         assert gve_vse.search_params(item, "2026-12-25")["page_any"] == words, key
