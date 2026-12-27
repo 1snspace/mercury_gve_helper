@@ -31,7 +31,7 @@ def test_indicator_script_never_saves_or_navigates():
 def test_indicator_script_takes_the_rule_from_the_picked_item():
     src = _read("gve_vse_indicator.js")
     for part in ("gve_vse_pick", "item.indicator", "item.fact", "item.fact_from_norm", "item.result", "item.conclusion",
-                 "name_has", "#indexPart", "#index", "#result", "factValue", "conclusion", "нормативное значение"):
+                 "page_any", "#indexPart", "#index", "#result", "factValue", "conclusion", "нормативное значение"):
         assert part in src, part
     for hardcoded in ("Обезвреживание", "Реализация в пищу", "Для хранения и реализации", "цистицерк"):
         assert hardcoded not in src, hardcoded
@@ -68,6 +68,10 @@ def test_service_rules_for_every_position_match_the_agreed_texts():
 
 
 def test_queue_items_carry_the_words_for_the_product_check():
-    for key, words in ("carcass_free", ["в тушах"]), ("tongue", ["язык"]), ("hide", ["шкур"]), ("kamus", ["камус"]):
+    carcass = ["на кости", "в тушах"]
+    expected = {"carcass_free": carcass, "carcass_finnoz": carcass, "carcass_provarka": carcass, "carcass_util": carcass,
+                "tongue": ["субпродукт"], "heart": ["субпродукт"], "liver": ["субпродукт"], "kidney": ["субпродукт"],
+                "hide": ["шкур"], "kamus": ["шкур", "камус"]}
+    for key, words in expected.items():
         item = {"key": key, "qty": 1, "weight": 1.0}
-        assert gve_vse.search_params(item, "2026-12-25")["name_has"] == words
+        assert gve_vse.search_params(item, "2026-12-25")["page_any"] == words, key
