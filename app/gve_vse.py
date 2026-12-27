@@ -7,12 +7,14 @@
 К каждой позиции добавлен блок search: по чему искать запись в списке «Вырабатываемая продукция». Числа голов в этом
 списке нет, поэтому ищем по объёму (кг, а для камуса штуки), словам в наименовании и маркировке; qty остаётся справочно.
 Сам поиск по строкам списка, которые присылает расширение, делает gve_match (POST /api/gve/vse/match).
+
+Кроме того, у позиции есть блок expertise (gve_expertise): решение и предназначение для окна «Заключение по результатам ВСЭ».
 Подключение: gve.py (router.include_router).
 """
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from . import act_store, gve_match, gve_rules
+from . import act_store, gve_expertise, gve_match, gve_rules
 
 router = APIRouter()
 
@@ -56,6 +58,7 @@ def queue_for_act(act_id, scope=None):
         rule = gve_rules.vse_for(item["key"])
         items.append({**item, "indicator": rule["indicator"], "fact": rule["fact"], "fact_from_norm": not rule["fact"],
                       "result": rule["result"], "conclusion": rule["conclusion"],
+                      "expertise": gve_expertise.expertise_for(item["key"]),
                       "search": search_params(item, act["date"])})
     return {"ok": True, "act": {"id": act["id"], "label": act["label"], "point": act["point"], "date": act["date"],
                               "scope": act["scope"]}, "items": items}
