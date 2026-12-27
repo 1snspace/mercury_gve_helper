@@ -79,7 +79,9 @@
       return;
     }
     const item = pick.item, s = item.search;
-    const pk = String(params.get(action === RECORD ? "trafficPk" : "pk") || "");
+    // В адресе формы добавления pk — не номер записи журнала; номер записи лежит в anchor (td<номер>)
+    const anchor = String(params.get("anchor") || "").replace(/^td/, "");
+    const pk = String(action === RECORD ? (params.get("trafficPk") || "") : (anchor || params.get("pk") || ""));
     const head = `<div class="line">Акт: ${esc(pick.act)}</div>
       <div class="line">Позиция <b>${pick.index + 1} из ${pick.total}</b>: ${esc(item.title)}</div>
       <div class="line">По акту: объём <b>${esc(s.volume)} ${esc(s.unit)}</b>, дата выработки ${esc(fmtDate(s.made))}</div>`;
