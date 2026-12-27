@@ -1,17 +1,16 @@
-// ===== ГВЭ-помощник: ВСЭ, шаг 4: окно «Заключение по результатам ВСЭ» =====
-// Работает на странице showVetSanExpertiseForm (просмотр сведений о ветсанэкспертизе). Окно «Заключение» открывает человек кнопкой «Заключение».
-// Решение и предназначение берутся из позиции, которую панель журнала запомнила в chrome.storage (gve_vse_pick, блок expertise).
-// Тексты лежат в сервисе (app/gve_expertise.py или rules.json), здесь ничего не зашито. Предназначение ищется по ТОЧНОМУ тексту варианта.
-// Расширение ничего не сохраняет и никуда не переходит: «Сохранить» нажимает человек.
+// ===== ГВЭ-помощник: ВСЭ, шаг 4: страница «Просмотр сведений о ветсанэкспертизе» =====
+// Кнопка «Добавить показатели» (обычная ссылка из блока «Показатели», чтобы не листать страницу) и кнопка «Заполнить заключение».
+// Вторая открывает окно «Заключение по результатам ВСЭ» родной кнопкой «Заключение» и ставит решение и предназначение из позиции очереди (gve_vse_pick, блок expertise).
+// Тексты лежат в сервисе (app/gve_expertise.py или rules.json). Предназначение ищется по ТОЧНОМУ тексту варианта.
+// Страницу определяем по форме expertiseShowForm, а не по адресу: после «Сохранить» в форме добавления в адресе может не быть _action.
+// Нажать «Сохранить» в окне заключения расширение не может: это делает человек.
 (function () {
-  const params = new URLSearchParams(location.search);
-  if ((params.get('_action') || '') !== 'showVetSanExpertiseForm') return;
-
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const clean = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   const low = s => clean(s).toLowerCase().replace(/ё/g, 'е');
   const store = keys => new Promise(r => chrome.storage.local.get(keys, r));
   const visible = el => !!el && el.offsetParent !== null;
+  const BTN = 'display:inline-block;padding:8px 14px;background:#7a2a1d;color:#fff;border-radius:6px;font-size:15px;text-decoration:none;margin:4px 0';
 
   function labelValue(start) {
     for (const td of document.querySelectorAll('td.label')) {
@@ -23,6 +22,16 @@
   function fire(el) {
     el.dispatchEvent(new Event('input', {bubbles: true}));
     el.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+
+  function indexLink() {
+    const title = Array.from(document.querySelectorAll('h4.fieldSetTitle')).find(h => low(h.textContent).startsWith('показатели'));
+    return title && title.querySelector('a[href*="_action=addExpertiseIndexForm"]');
+  }
+
+  function openerButton() {
+    const hits = Array.from(document.querySelectorAll('button')).filter(b => low(b.textContent) === 'заключение');
+    return hits.length === 1 ? hits[0] : null;
   }
 
   async function fill(say, item) {
@@ -37,8 +46,17 @@
     }
     say('info', 'Продукция: ' + name);
 
-    const form = q('#expertiseConclusionForm');
-    if (!form || !visible(form)) { say('error', 'Окно «Заключение по результатам ВСЭ» не открыто. Нажмите кнопку «Заключение» на странице и повторите.'); return false; }
+    let form = q('#expertiseConclusionForm');
+    if (!form) { say('error', 'Форма «Заключение» не найдена на странице.'); return false; }
+    if (!visible(form)) {
+      const opener = openerButton();
+      if (!opener) { say('error', 'Единственная кнопка «Заключение» на странице не найдена.'); return false; }
+      opener.click();
+      const opened = await waitFor(() => { const f = q('#expertiseConclusionForm'); return f && visible(f); }, 6000);
+      if (!opened) { say('error', 'Окно «Заключение по результатам ВСЭ» не открылось.'); return false; }
+      form = q('#expertiseConclusionForm');
+    }
+    say('ok', 'Окно «Заключение» открыто.');
 
     const radio = form.querySelector('input[name="expertiseStatus"][value="' + ex.status_value + '"]');
     const sel = form.querySelector('#intended-use');
@@ -67,8 +85,10 @@
   }
 
   async function init() {
-    const root = mhPanel('ГВЭ-помощник: заключение ВСЭ', 400, "<div class='row' id='info'></div><div class='row'><button id='go'>Заполнить заключение</button></div><div class='row' id='out'></div>");
+    const root = mhPanel('ГВЭ-помощник: ветсанэкспертиза', 400, "<div class='row' id='info'></div><div class='row' id='links'></div><div class='row'><button id='go'>Заполнить заключение</button></div><div class='row' id='out'></div>");
     const $ = id => root.getElementById(id);
+    const link = indexLink();
+    $('links').innerHTML = link ? `<a style="${BTN}" href="${esc(link.href)}">Добавить показатели</a>` : "<div class='line error'>Ссылка «Добавить» в блоке «Показатели» не найдена.</div>";
     const pick = (await store(['gve_vse_pick'])).gve_vse_pick;
     if (!pick || !pick.item) {
       $('info').innerHTML = "<div class='line warn'>Позиция не выбрана. Откройте «Журнал продукции», найдите запись кнопкой «Найти запись» и пройдите по ссылкам до этой страницы.</div>";
@@ -79,8 +99,7 @@
     const ex = item.expertise || {};
     $('info').innerHTML = `<div class='line'>Позиция <b>${pick.index + 1} из ${pick.total}</b>: ${esc(item.title)}</div>
       <div class='line'>Решение: ${esc(ex.status)}</div>
-      <div class='line'>Предназначение: ${esc(ex.intended_use)}</div>
-      <div class='line'>Сначала нажмите на странице «Заключение», потом «Заполнить заключение».</div>`;
+      <div class='line'>Предназначение: ${esc(ex.intended_use)}</div>`;
     $('go').onclick = async () => {
       const lines = [];
       const say = (cls, text) => { lines.push(`<div class='line ${cls}'>${esc(text)}</div>`); $('out').innerHTML = lines.join(''); };
