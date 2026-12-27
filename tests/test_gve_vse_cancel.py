@@ -24,7 +24,7 @@ def test_edit_and_delete_buttons_are_never_touched():
 def test_cancel_is_pressed_only_after_the_saved_values_match_the_rule():
     src = _src()
     assert src.index("problems(pick.item)") < src.index("cancel.click()")
-    for part in ("item.indicator", "item.fact", "item.fact_from_norm", "item.result", "item.conclusion", "name_has",
+    for part in ("item.indicator", "item.fact", "item.fact_from_norm", "item.result", "item.conclusion", "page_any",
                  "expertiseIndexShowForm", "gve_vse_pick"):
         assert part in src, part
     assert "URLSearchParams" not in src

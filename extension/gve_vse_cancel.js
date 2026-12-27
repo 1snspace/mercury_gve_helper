@@ -24,8 +24,9 @@
   function problems(item) {
     const bad = [];
     const name = low(labelValue('наименование продукции:'));
-    const words = ((item.search && item.search.name_has) || []).map(low);
-    if (!words.length || !words.every(w => name.includes(w))) bad.push('продукция «' + name + '» не подходит к позиции «' + item.title + '»');
+    const words = ((item.search && item.search.page_any) || []).map(low);
+    if (!words.length) bad.push('в позиции нет слов для сверки продукции, найдите запись заново кнопкой «Найти запись»');
+    else if (!words.some(w => name.includes(w))) bad.push('продукция «' + name + '» не подходит к позиции «' + item.title + '»');
     const indicator = low(labelValue('показатель:'));
     if (!indicator || !indicator.includes(low(item.indicator))) bad.push('показатель «' + indicator + '», ожидался «' + item.indicator + '»');
     const fact = low(labelValue('фактическое значение:'));

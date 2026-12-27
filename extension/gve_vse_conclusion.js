@@ -39,9 +39,10 @@
     if (!ex || !ex.status_value || !clean(ex.intended_use)) { say('error', 'В правиле позиции не заданы решение или предназначение. Ничего не выбрано.'); return false; }
 
     const name = labelValue('наименование продукции');
-    const words = ((item.search && item.search.name_has) || []).map(low);
-    if (!words.length || !words.every(w => low(name).includes(w))) {
-      say('error', 'Продукция «' + name + '» не подходит к выбранной позиции «' + item.title + '» (нужны слова: ' + words.join(', ') + '). Ничего не выбрано.');
+    const words = ((item.search && item.search.page_any) || []).map(low);
+    if (!words.length) { say('error', 'В позиции нет слов для сверки продукции. Найдите запись заново кнопкой «Найти запись». Ничего не выбрано.'); return false; }
+    if (!words.some(w => low(name).includes(w))) {
+      say('error', 'Продукция «' + name + '» не подходит к выбранной позиции «' + item.title + '» (нужно одно из слов: ' + words.join(', ') + '). Ничего не выбрано.');
       return false;
     }
     say('info', 'Продукция: ' + name);

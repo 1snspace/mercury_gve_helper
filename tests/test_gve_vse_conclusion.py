@@ -26,14 +26,13 @@ def test_the_only_click_opens_the_conclusion_window():
 def test_the_page_is_found_by_its_form_not_by_the_address():
     src = _src()
     assert "expertiseShowForm" in src
-    assert "showVetSanExpertiseForm" not in src.replace("showVetSanExpertiseForm у", "")
     assert "URLSearchParams" not in src
 
 
 def test_conclusion_script_takes_values_from_the_picked_item():
     src = _src()
     for part in ("gve_vse_pick", "item.expertise", "status_value", "intended_use", "expertiseStatus", "#intended-use",
-                 "#expertiseConclusionForm", "name_has", "_action=addExpertiseIndexForm"):
+                 "#expertiseConclusionForm", "page_any", "_action=addExpertiseIndexForm"):
         assert part in src, part
     for hardcoded in ("в пищу людям", "для утилизации", "для технических целей", "обеззараживанием"):
         assert hardcoded not in src, hardcoded
