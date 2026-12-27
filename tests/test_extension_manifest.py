@@ -28,7 +28,8 @@ def test_every_file_in_manifest_exists():
 
 
 def test_page_scripts_are_only_the_gve_ones_in_the_right_order():
-    assert _page_scripts() == ["content.js", "error_watch.js", "gve_fill.js", "gve_vse.js", "gve_vse_form.js", "gve_vse_indicator.js"]
+    assert _page_scripts() == ["content.js", "error_watch.js", "gve_fill.js", "gve_vse.js", "gve_vse_form.js", "gve_vse_indicator.js",
+                               "gve_vse_conclusion.js"]
 
 
 def test_mhbeep_is_declared_and_uses_the_sound_route():
