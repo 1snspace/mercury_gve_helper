@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Меркурий-помощник ГВЭ",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "description": "Автозаполнение бирок, пола, возраста и веса оленей в Меркурии по загруженной описи",
   "icons": {
     "16": "icons/icon128.png",
@@ -54,7 +54,8 @@
         "gve_fill.js",
         "gve_vse.js",
         "gve_vse_form.js",
-        "gve_vse_indicator.js"
+        "gve_vse_indicator.js",
+        "gve_vse_conclusion.js"
       ],
       "run_at": "document_idle"
     }
