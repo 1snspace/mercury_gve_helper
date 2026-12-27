@@ -1,6 +1,8 @@
-"""Форма «Добавление показателя» (gve_vse_indicator.js): правило для шкур и камуса."""
+"""Форма «Добавление показателя» (gve_vse_indicator.js): правило берётся из выбранной позиции, а не зашито в скрипт."""
 import json
 from pathlib import Path
+
+from app import gve_rules, gve_vse
 
 EXT = Path(__file__).resolve().parent.parent / "extension"
 
@@ -26,14 +28,46 @@ def test_indicator_script_never_saves_or_navigates():
         assert banned not in src, banned
 
 
-def test_indicator_rule_for_hides_and_kamus():
+def test_indicator_script_takes_the_rule_from_the_picked_item():
     src = _read("gve_vse_indicator.js")
-    for part in ("addExpertiseIndexForm", "органолептическое исследование шкур", "соответствует нд", "Для хранения и реализации",
-                 "нормативное значение", "#indexPart", "#index", "#result", "factValue", "conclusion", "шкур", "камус"):
+    for part in ("gve_vse_pick", "item.indicator", "item.fact", "item.fact_from_norm", "item.result", "item.conclusion",
+                 "name_has", "#indexPart", "#index", "#result", "factValue", "conclusion", "нормативное значение"):
         assert part in src, part
+    for hardcoded in ("Обезвреживание", "Реализация в пищу", "Для хранения и реализации", "цистицерк"):
+        assert hardcoded not in src, hardcoded
 
 
-def test_indicator_script_stops_when_the_reference_text_is_missing():
+def test_indicator_script_stops_on_a_wrong_product_or_a_missing_text():
     src = _read("gve_vse_indicator.js")
+    assert "не подходит к выбранной позиции" in src
     assert "не найден или пустой. Ничего не подставлено" in src
     assert "hits.length !== 1" in src
+
+
+def test_service_rules_for_every_position_match_the_agreed_texts():
+    r = gve_rules.VSE_DEFAULTS
+    path = "наличие патологоанатомических изменений"
+    for key in ("carcass_free", "carcass_finnoz", "carcass_provarka", "carcass_util"):
+        assert r[key]["indicator"] == path
+    assert r["carcass_free"]["result"] == "Соответствует НД"
+    assert r["carcass_free"]["conclusion"] == "Реализация в пищу людям"
+    for key in ("carcass_finnoz", "carcass_provarka"):
+        assert r[key]["result"] == "Сомнительно"
+        assert r[key]["conclusion"] == "Обезвреживание, промышленная переработка"
+    assert r["carcass_util"]["conclusion"] == "Утилизация, для производства кормов непродуктивным животным"
+    assert r["carcass_finnoz"]["fact"] == "обнаружено наличие цистицерков"
+    for key, name in (("tongue", "языков"), ("heart", "сердца"), ("liver", "печени"), ("kidney", "почек")):
+        assert r[key]["indicator"] == "органолептические показатели " + name
+        assert r[key]["fact"] == "" and r[key]["result"] == "Соответствует НД"
+    assert r["tongue"]["conclusion"] == r["heart"]["conclusion"] == "Реализация в пищу людям"
+    heavy = "Реализация в пищу людям после лабораторного подтверждения на концентрацию тяжелых металлов"
+    assert r["liver"]["conclusion"] == r["kidney"]["conclusion"] == heavy
+    for key in ("hide", "kamus"):
+        assert r[key]["indicator"] == "органолептическое исследование шкур" and r[key]["fact"] == ""
+        assert r[key]["conclusion"] == "Для хранения и реализации"
+
+
+def test_queue_items_carry_the_words_for_the_product_check():
+    for key, words in ("carcass_free", ["в тушах"]), ("tongue", ["язык"]), ("hide", ["шкур"]), ("kamus", ["камус"]):
+        item = {"key": key, "qty": 1, "weight": 1.0}
+        assert gve_vse.search_params(item, "2026-12-25")["name_has"] == words
